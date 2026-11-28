@@ -31,11 +31,11 @@ public partial class MainForm
         _svcStatus = _lvSvc.Columns.Add("Status", 100); _svcStart = _lvSvc.Columns.Add("Startup", 120);
 
         _btnRefSvc.Click     += (_, _) => RefreshSvc();
-        _btnSvcStart.Click   += (_, _) => SvcAction(n => ServiceManager.Start(n));
-        _btnSvcStop.Click    += (_, _) => SvcAction(n => ServiceManager.Stop(n));
-        _btnSvcAuto.Click    += (_, _) => SvcAction(n => ServiceManager.SetStartup(n, "auto"));
-        _btnSvcManual.Click  += (_, _) => SvcAction(n => ServiceManager.SetStartup(n, "demand"));
-        _btnSvcDisable.Click += (_, _) => SvcAction(n => ServiceManager.SetStartup(n, "disabled"));
+        _btnSvcStart.Click   += (_, _) => SvcAction(n => ServiceManager.Start(n), risky: false);
+        _btnSvcStop.Click    += (_, _) => SvcAction(n => ServiceManager.Stop(n), risky: true);
+        _btnSvcAuto.Click    += (_, _) => SvcAction(n => ServiceManager.SetStartup(n, "auto"), risky: false);
+        _btnSvcManual.Click  += (_, _) => SvcAction(n => ServiceManager.SetStartup(n, "demand"), risky: true);
+        _btnSvcDisable.Click += (_, _) => SvcAction(n => ServiceManager.SetStartup(n, "disabled"), risky: true);
 
         tp.Controls.AddRange(new Control[] { _btnRefSvc, _btnSvcStart, _btnSvcStop, _btnSvcAuto, _btnSvcManual, _btnSvcDisable, _svcSearch, _lvSvc });
     }
@@ -61,10 +61,18 @@ public partial class MainForm
         }
     }
 
-    private void SvcAction(Action<string> act)
+    /// <param name="risky">إيقاف/يدوي/تعطيل: ممنوع للخدمات الحرجة ويحتاج تأكيد لغيرها.</param>
+    private void SvcAction(Action<string> act, bool risky)
     {
         if (_lvSvc.SelectedItems.Count == 0) return;
-        string name = _lvSvc.SelectedItems[0].SubItems[1].Text;
+        var item = _lvSvc.SelectedItems[0];
+        string name = item.SubItems[1].Text;
+        if (risky)
+        {
+            if (ServiceManager.IsCritical(name))
+            { MessageBox.Show(string.Format(Loc.T("svcCritical"), item.Text), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (MessageBox.Show(string.Format(Loc.T("confirmSvc"), item.Text), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        }
         try { act(name); } catch (Exception ex) { ShowErr(ex); }
         RefreshSvc();
     }

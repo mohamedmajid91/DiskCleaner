@@ -7,30 +7,37 @@ public sealed record DuplicateGroup(long Size, List<string> Files)
     public long Wasted => Size * (Files.Count - 1);
 }
 
-/// <summary>يكشف الملفات المكرّرة: يجمّع حسب الحجم ثم يؤكّد بالبصمة (SHA256).</summary>
+/// <summary>
+/// يكشف الملفات المكرّرة: يجمّع حسب الحجم ثم يؤكّد بالبصمة (SHA256).
+/// يتخطّى مجلدات النظام (ملفات System32 مرتبطة hardlink بـ WinSxS فتطلع "مكرّرة" وهي مو مكرّرة)،
+/// والروابط، والملفات السحابية غير المنزّلة (قراءتها تنزّلها من OneDrive).
+/// </summary>
 public static class DuplicateFinder
 {
+    // reparse point + Offline + RecallOnOpen (0x40000) + RecallOnDataAccess (0x400000)
+    private const FileAttributes SkipAttrs = FileAttributes.ReparsePoint | FileAttributes.Offline
+        | (FileAttributes)0x40000 | (FileAttributes)0x400000;
+
     public static List<DuplicateGroup> Find(string root, long minSize = 1_048_576, CancellationToken ct = default)
     {
         // 1) اجمع الملفات حسب الحجم
         var bySize = new Dictionary<long, List<string>>();
-        var stack = new Stack<string>();
-        stack.Push(root);
+        var stack = new Stack<DirectoryInfo>();
+        stack.Push(new DirectoryInfo(root));
         while (stack.Count > 0)
         {
             ct.ThrowIfCancellationRequested();
             var dir = stack.Pop();
-            try { foreach (var d in Directory.EnumerateDirectories(dir)) stack.Push(d); } catch { }
-            IEnumerable<string> files;
-            try { files = Directory.EnumerateFiles(dir); } catch { continue; }
-            foreach (var f in files)
+            foreach (var d in SafePaths.ScanDirs(dir)) stack.Push(d);
+            foreach (var f in SafePaths.ScanFiles(dir))
             {
                 try
                 {
-                    long len = new FileInfo(f).Length;
+                    if ((f.Attributes & SkipAttrs) != 0) continue;
+                    long len = f.Length;
                     if (len < minSize) continue;
                     if (!bySize.TryGetValue(len, out var l)) bySize[len] = l = new List<string>();
-                    l.Add(f);
+                    l.Add(f.FullName);
                 }
                 catch { }
             }
