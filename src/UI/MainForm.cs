@@ -38,7 +38,8 @@ public partial class MainForm : Form
     private Label _info = null!, _total = null!, _status = null!;
     private Button _btnAnalyze = null!, _btnClean = null!, _btnRam = null!;
     private CheckBox _chkAuto = null!, _chkRestore = null!;
-    private ProgressBar _progress = null!;
+    private DarkProgress _progress = null!;
+    private bool _cleanBusy;
 
     // اللوحة الرئيسية
     private Label _cardDiskVal = null!, _cardRamVal = null!, _cardCpuVal = null!, _cardFreedVal = null!;
@@ -507,6 +508,8 @@ public partial class MainForm : Form
         }
         // القائمة تنبني أول مرة يفتح القسم (وتنعاد عند تغيير اللغة) وترسل ItemChecked لكل عنصر وقتها،
         // وقراءة باقي العناصر بهاللحظة ترمي استثناء. فنقرا العنصر نفسه بس، ونحفظ إذا تغيّر فعلاً.
+        // وقت التحليل والتنظيف القائمة تبقى مفعلة (المعطلة يرسمها ويندوز بيضاء) بس ما تتغير اختياراتها
+        _catList.ItemCheck += (_, e) => { if (_cleanBusy) e.NewValue = e.CurrentValue; };
         _catList.ItemChecked += (_, e) =>
         {
             if (e.Item.Tag is not string key) return;
@@ -523,7 +526,7 @@ public partial class MainForm : Form
         _chart.Paint += Chart_Paint; _chart.Resize += (_, _) => _chart.Invalidate();
         tp.Controls.Add(_chart);
 
-        _progress = new ProgressBar { Location = new(4, 348), Size = new(724, 14), Style = ProgressBarStyle.Continuous, Visible = false,
+        _progress = new DarkProgress { Location = new(4, 348), Size = new(724, 14), Visible = false,
             Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
         tp.Controls.Add(_progress);
 
@@ -676,7 +679,7 @@ public partial class MainForm : Form
     private void SetCleanBusy(bool busy)
     {
         _btnAnalyze.Enabled = _btnClean.Enabled = _btnRam.Enabled = !busy;
-        _catList.Enabled = !busy;
+        _cleanBusy = busy;
         UseWaitCursor = busy;
     }
 
