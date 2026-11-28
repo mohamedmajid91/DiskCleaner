@@ -68,7 +68,8 @@ public partial class MainForm
 
     private void SetFdBusy(bool busy)
     {
-        _btnFdScan.Enabled = _btnFdDelete.Enabled = _btnFdFile.Enabled = _btnFdFolder.Enabled = _fdPath.Enabled = !busy;
+        _btnFdScan.Enabled = _btnFdDelete.Enabled = _btnFdFile.Enabled = _btnFdFolder.Enabled = !busy;
+        _fdPath.ReadOnly = busy;   // Enabled = false يخلي المربع أبيض
         UseWaitCursor = busy;
     }
 
