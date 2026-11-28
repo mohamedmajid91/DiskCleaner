@@ -3,32 +3,49 @@ using DiskCleaner.Services;
 
 namespace DiskCleaner.Core;
 
+/// <param name="Scope">HKCU، HKLM، أو HKLM32 (برامج 32-bit تحت WOW6432Node).</param>
 public sealed record StartupItem(string Name, string Command, string Scope, bool Enabled, bool Suspicious);
 
-/// <summary>يقرأ ويعطّل برامج بدء التشغيل (مفاتيح Run + StartupApproved، تعطيل قابل للتراجع).</summary>
+/// <summary>
+/// يقرأ ويعطّل برامج بدء التشغيل (مفاتيح Run + StartupApproved، تعطيل قابل للتراجع).
+/// حالة التفعيل تنحفظ بنفس الـ hive مال البرنامج: ويندوز يقرأ موافقة برامج HKLM من HKLM فقط،
+/// فالكتابة بـ HKCU (مثل قبل) ما كانت تعطّل شي.
+/// </summary>
 public static class StartupManager
 {
-    private const string RunHkcu = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string RunHklm = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string ApprovedHkcu = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    private const string Run      = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string Run32    = @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
+    private const string Approved = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
+
+    private static readonly string[] Scopes = { "HKCU", "HKLM", "HKLM32" };
+
+    /// <summary>الجذر، مفتاح Run، ومفتاح الموافقة لكل نطاق.</summary>
+    private static (RegistryKey root, string run, string approved) Locate(string scope) => scope switch
+    {
+        "HKCU"   => (Registry.CurrentUser,  Run,   Approved + "Run"),
+        "HKLM"   => (Registry.LocalMachine, Run,   Approved + "Run"),
+        "HKLM32" => (Registry.LocalMachine, Run32, Approved + "Run32"),
+        _ => throw new ArgumentException($"Unknown startup scope: {scope}", nameof(scope))
+    };
 
     public static List<StartupItem> List()
     {
         var items = new List<StartupItem>();
-        Read(Registry.CurrentUser, RunHkcu, "HKCU", items);
-        Read(Registry.LocalMachine, RunHklm, "HKLM", items);
+        foreach (var s in Scopes) Read(s, items);
         return items;
     }
 
-    private static void Read(RegistryKey root, string sub, string scope, List<StartupItem> items)
+    private static void Read(string scope, List<StartupItem> items)
     {
         try
         {
-            using var run = root.OpenSubKey(sub);
+            var (root, runPath, approvedPath) = Locate(scope);
+            using var run = root.OpenSubKey(runPath);
             if (run == null) return;
-            using var approved = Registry.CurrentUser.OpenSubKey(ApprovedHkcu);
+            using var approved = root.OpenSubKey(approvedPath);
             foreach (var name in run.GetValueNames())
             {
+                if (string.IsNullOrEmpty(name)) continue;           // القيمة الافتراضية
                 string cmd = run.GetValue(name)?.ToString() ?? "";
                 bool enabled = true;
                 var b = approved?.GetValue(name) as byte[];
@@ -47,18 +64,22 @@ public static class StartupManager
             || c.Contains(@"\downloads\") || c.Contains(@"\programdata\") && c.Contains(".exe") && !c.Contains(@"\microsoft\");
     }
 
-    /// <summary>يفعّل/يعطّل عنصر بدء تشغيل (يكتب StartupApproved، بدون حذف مفتاح Run).</summary>
-    public static void SetEnabled(string name, bool enable)
+    /// <summary>يفعّل/يعطّل عنصر بدء تشغيل (يكتب StartupApproved بنفس الـ hive، بدون حذف مفتاح Run).</summary>
+    public static void SetEnabled(StartupItem item, bool enable)
     {
         try
         {
-            using var k = Registry.CurrentUser.CreateSubKey(ApprovedHkcu, true);
-            var b = (k?.GetValue(name) as byte[]) ?? new byte[12];
-            if (b.Length < 12) b = new byte[12];
+            var (root, _, approvedPath) = Locate(item.Scope);
+            using var k = root.CreateSubKey(approvedPath, true);
+            var b = (k.GetValue(item.Name) as byte[]) ?? new byte[12];
+            if (b.Length < 12) Array.Resize(ref b, 12);
             b[0] = (byte)(enable ? 0x02 : 0x03);
-            k?.SetValue(name, b, RegistryValueKind.Binary);
-            Logger.Log($"Startup '{name}' {(enable ? "enabled" : "disabled")}");
+            // البايتات 4..11 = وقت التعطيل (FILETIME) مثل ما يكتبه مدير المهام
+            long ft = enable ? 0 : DateTime.UtcNow.ToFileTimeUtc();
+            BitConverter.GetBytes(ft).CopyTo(b, 4);
+            k.SetValue(item.Name, b, RegistryValueKind.Binary);
+            Logger.Log($"Startup '{item.Name}' ({item.Scope}) {(enable ? "enabled" : "disabled")}");
         }
-        catch (Exception ex) { Logger.Log($"Startup set '{name}' failed: {ex.Message}"); }
+        catch (Exception ex) { Logger.Log($"Startup set '{item.Name}' ({item.Scope}) failed: {ex.Message}"); }
     }
 }

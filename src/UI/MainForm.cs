@@ -596,6 +596,7 @@ public partial class MainForm : Form
 
     private async Task CheckUpdate(bool announce = true)
     {
+        bool accepted = false;   // بعد ما يوافق المستخدم، نعرض الفشل حتى بالفحص التلقائي
         try
         {
             string? latest = await Updater.GetLatestVersionAsync();
@@ -603,6 +604,7 @@ public partial class MainForm : Form
             if (!(Version.TryParse(latest, out var lv) && Version.TryParse(App.Version, out var cv) && lv > cv))
             { if (announce) MessageBox.Show(Loc.T("updLatest"), Loc.T("updTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
             if (MessageBox.Show($"{Loc.T("updAvail")}: {latest}\n\n{Loc.T("updInstall")}", Loc.T("updTitle"), MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;
+            accepted = true;
 
             string exe = App.ExePath;
             bool canSelf = !string.IsNullOrEmpty(exe) && exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !Path.GetFileName(exe).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase);
@@ -611,14 +613,20 @@ public partial class MainForm : Form
             ShowSection(1);
             _lnkUpdate.Enabled = false;
             _progress.Maximum = 100; _progress.Value = 0; _progress.Visible = true; _status.Text = Loc.T("downloading");
-            string newExe = Path.Combine(App.DataDir, "DiskCleaner_new.exe");
             var progress = new Progress<int>(p => { _progress.Value = Math.Clamp(p, 0, 100); _status.Text = $"{Loc.T("downloading")} {p}%"; });
-            await Updater.DownloadAsync(newExe, progress);
+            // ينزّل بجانب الـ exe ويتحقّق من SHA-256 قبل أي تشغيل
+            string newExe = await Updater.DownloadVerifiedAsync(progress);
             _status.Text = Loc.T("updReady"); Logger.Log($"Update {App.Version} -> {latest}");
             Updater.ApplyAndRestart(newExe);
             Close();
         }
-        catch (Exception ex) { _lnkUpdate.Enabled = true; Logger.Log($"Update failed: {ex.Message}"); if (announce) MessageBox.Show(Loc.T("updFail"), Loc.T("updTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        catch (Exception ex)
+        {
+            _lnkUpdate.Enabled = true; _progress.Visible = false; _status.Text = "";
+            Logger.Log($"Update failed: {ex.Message}");
+            if (announce || accepted)
+                MessageBox.Show(ex is InvalidDataException ? Loc.T("updVerifyFail") : Loc.T("updFail"), Loc.T("updTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void ApplySettings()

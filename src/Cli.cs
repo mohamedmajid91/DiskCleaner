@@ -15,7 +15,10 @@ public static class Cli
         {
             Logger.Log("CLI silent clean started");
             var settings = AppSettings.Load();
-            var cats = Cleaner.Build().Where(c => !settings.Unchecked.Contains(c.Key)).ToList();
+            // سلة المحذوفات ما تنفرغ أبداً بالتنظيف الصامت/المجدول: المستخدم يمكن يحتاج يرجّع منها شي
+            var cats = Cleaner.Build()
+                .Where(c => c.Special != SpecialKind.RecycleBin && !settings.Unchecked.Contains(c.Key))
+                .ToList();
 
             double before = SystemInfo.GetFreeGB();
             foreach (var c in cats) Cleaner.Clean(c);

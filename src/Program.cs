@@ -8,6 +8,9 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // حذف بقايا تحديث سابق (<exe>.old / <exe>.new) بالخلفية
+        Updater.CleanupLeftoversInBackground();
+
         // وضع صامت من سطر الأوامر (للتنظيف المجدول)
         if (Cli.WantsSilentClean(args))
             return Cli.RunSilentClean(args);

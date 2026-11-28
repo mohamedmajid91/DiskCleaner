@@ -126,13 +126,18 @@ public partial class MainForm
                 {
                     _btnScanDup.Enabled = true;
                     if (res == null) { _lblDup.Text = Loc.T("scanDone"); return; }
+                    int groupId = 0;
                     foreach (var g in res)
+                    {
+                        groupId++;
                         foreach (var f in g.Files)
                         {
-                            var it = new ListViewItem(Path.GetFileName(f));
+                            // Tag = رقم المجموعة: حتى الحذف يبقي نسخة وحدة على الأقل من كل مجموعة
+                            var it = new ListViewItem(Path.GetFileName(f)) { Tag = groupId };
                             it.SubItems.Add(Theme.FormatSize(g.Size)); it.SubItems.Add(g.Files.Count.ToString()); it.SubItems.Add(f);
                             _lvDup.Items.Add(it);
                         }
+                    }
                     _lblDup.Text = res.Count == 0 ? Loc.T("noItems") : Loc.T("scanDone");
                 }));
             });
@@ -142,8 +147,31 @@ public partial class MainForm
     private void DeleteFromList(ListView lv, int pathCol)
     {
         if (lv.SelectedItems.Count == 0) return;
-        if (MessageBox.Show(Loc.T("confirmDelete"), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-        foreach (ListViewItem it in lv.SelectedItems.Cast<ListViewItem>().ToList())
+        var selected = lv.SelectedItems.Cast<ListViewItem>().ToList();
+
+        // المكرّرات: إذا تحدّدت كل نسخ مجموعة، نبقي أول نسخة حتى ما يضيع الملف نهائياً
+        int kept = 0;
+        if (lv == _lvDup)
+        {
+            foreach (var grp in selected.Where(i => i.Tag is int).GroupBy(i => (int)i.Tag!).ToList())
+            {
+                int total = lv.Items.Cast<ListViewItem>().Count(i => i.Tag is int g && g == grp.Key);
+                if (grp.Count() >= total) { selected.Remove(grp.First()); kept++; }
+            }
+        }
+
+        // ملفات النظام (Windows، Program Files...) ما تنحذف من هنا أبداً
+        int blocked = selected.RemoveAll(i => SafePaths.IsProtected(i.SubItems[pathCol].Text));
+
+        string notes = (kept > 0 ? "\n\n" + string.Format(Loc.T("keptOne"), kept) : "")
+                     + (blocked > 0 ? "\n\n" + string.Format(Loc.T("blockedSys"), blocked) : "");
+        if (selected.Count == 0)
+        {
+            MessageBox.Show(Loc.T("nothingToDelete") + notes, Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (MessageBox.Show(Loc.T("confirmDelete") + notes, Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        foreach (ListViewItem it in selected)
         {
             try { File.SetAttributes(it.SubItems[pathCol].Text, FileAttributes.Normal); File.Delete(it.SubItems[pathCol].Text); it.Remove(); }
             catch (Exception ex) { Logger.Log($"Delete {it.SubItems[pathCol].Text} failed: {ex.Message}"); }
@@ -170,8 +198,10 @@ public partial class MainForm
         _lvStartup.Items.Clear();
         foreach (var s in StartupManager.List())
         {
-            var it = new ListViewItem(s.Name);
-            it.SubItems.Add(s.Suspicious ? "⚠ " + Loc.T("suspicious") : (s.Enabled ? Loc.T("enabled") : Loc.T("disabled")));
+            // Tag = العنصر كامل (الاسم + النطاق) حتى التفعيل/التعطيل يكتب بالـ hive الصحيح
+            var it = new ListViewItem(s.Name) { Tag = s };
+            string state = s.Enabled ? Loc.T("enabled") : Loc.T("disabled");
+            it.SubItems.Add(s.Suspicious ? $"{state} ⚠ {Loc.T("suspicious")}" : state);
             it.SubItems.Add(s.Scope); it.SubItems.Add(s.Command);
             it.ForeColor = s.Suspicious ? Color.FromArgb(230, 130, 90) : (s.Enabled ? Theme.TextCol : Theme.Muted);
             _lvStartup.Items.Add(it);
@@ -180,7 +210,8 @@ public partial class MainForm
 
     private void ToggleStartup(bool enable)
     {
-        foreach (ListViewItem it in _lvStartup.SelectedItems) StartupManager.SetEnabled(it.Text, enable);
+        foreach (ListViewItem it in _lvStartup.SelectedItems)
+            if (it.Tag is StartupItem s) StartupManager.SetEnabled(s, enable);
         RefreshStartup();
     }
 
@@ -226,8 +257,14 @@ public partial class MainForm
     private void SuspendProc(bool suspend)
     {
         if (_lvProc.SelectedItems.Count == 0) return;
-        if (int.TryParse(_lvProc.SelectedItems[0].SubItems[1].Text, out var pid)) ProcessMonitor.Suspend(pid, suspend);
+        var it = _lvProc.SelectedItems[0];
+        if (!int.TryParse(it.SubItems[1].Text, out var pid)) return;
+        if (suspend && ProcessMonitor.IsProtected(pid, it.Text, forSuspend: true)) { ShowProcProtected(it.Text); return; }
+        ProcessMonitor.Suspend(pid, suspend);
     }
+
+    private static void ShowProcProtected(string name) =>
+        MessageBox.Show(string.Format(Loc.T("procProtected"), name), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
     private static void _lblStatusFlash(Label l) { l.ForeColor = Theme.AccentH; }
 
@@ -260,15 +297,26 @@ public partial class MainForm
     private void SetProcPriority(ProcessPriorityClass cls)
     {
         if (_lvProc.SelectedItems.Count == 0) return;
-        if (int.TryParse(_lvProc.SelectedItems[0].SubItems[1].Text, out var pid)) ProcessMonitor.SetPriority(pid, cls);
+        var it = _lvProc.SelectedItems[0];
+        if (!int.TryParse(it.SubItems[1].Text, out var pid)) return;
+        if (ProcessMonitor.IsProtected(pid, it.Text)) { ShowProcProtected(it.Text); return; }
+        ProcessMonitor.SetPriority(pid, cls);
     }
 
     private void KillProc()
     {
         if (_lvProc.SelectedItems.Count == 0) return;
-        if (MessageBox.Show(Loc.T("confirmKill"), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        var targets = new List<(int pid, string name)>();
+        var blocked = new List<string>();
         foreach (ListViewItem it in _lvProc.SelectedItems)
-            if (int.TryParse(it.SubItems[1].Text, out var pid)) ProcessMonitor.Kill(pid);
+        {
+            if (!int.TryParse(it.SubItems[1].Text, out var pid)) continue;
+            if (ProcessMonitor.IsProtected(pid, it.Text)) blocked.Add(it.Text); else targets.Add((pid, it.Text));
+        }
+        if (blocked.Count > 0) ShowProcProtected(string.Join(", ", blocked.Distinct()));
+        if (targets.Count == 0) return;
+        if (MessageBox.Show(Loc.T("confirmKill"), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        foreach (var (pid, _) in targets) ProcessMonitor.Kill(pid);
         RefreshProc();
     }
 
