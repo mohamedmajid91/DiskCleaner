@@ -26,18 +26,21 @@ A safe, bilingual (Arabic / English) Windows maintenance suite: clean disk cache
 
 | Tab / التبويب | English | العربية |
 |---|---|---|
-| **Clean** | Analyze & remove 11 cache categories with charts | تحليل وحذف 11 فئة كاش مع رسوم |
-| **Free RAM** | Release RAM cache (+ optional auto every 10 min) | تحرير كاش الرام (+ تلقائي اختياري) |
-| **Large files** | Find the biggest files on any drive | أكبر الملفات في أي قرص |
-| **Duplicates** | Detect duplicate files by SHA-256 | كشف المكرّرات بالبصمة |
+| **Dashboard** | Disk/RAM/CPU at a glance, live CPU graph, every drive's usage, Boost | نظرة سريعة على القرص والرام والمعالج، رسم حي، مساحة كل قرص، تسريع |
+| **Clean** | Analyze & remove 15 cache categories (all Chrome/Edge/Brave profiles, crash dumps, Delivery Optimization...) | تحليل وحذف 15 فئة كاش (كل بروفايلات Chrome/Edge/Brave، تقارير الكراش، Delivery Optimization...) |
+| **Free RAM** | Release RAM cache (+ optional auto mode only when usage passes 85%) | تحرير كاش الرام (+ تلقائي اختياري لمن الاستخدام يتجاوز 85%) |
+| **Large files** | Find the biggest files on any drive, with live progress and a Stop button | أكبر الملفات في أي قرص، مع تقدّم مباشر وزر إيقاف |
+| **Duplicates** | Fast duplicate detection: size → quick hash → full SHA-256 | كشف سريع للمكرّرات: الحجم ← بصمة سريعة ← SHA-256 كاملة |
 | **Force delete** | Delete locked files/folders: closes the programs using them, takes ownership, deletes the rest at restart (Windows folders protected) | حذف الملفات/المجلدات المقفولة: يسكّر البرامج اللي تستخدمها، ياخذ الملكية، والباقي بإعادة التشغيل (مجلدات ويندوز محمية) |
 | **Uninstall** | Deep uninstall + leftover cleanup (registry & files) with backup | إزالة عميقة + حذف البقايا مع نسخ احتياطي |
 | **Startup** | Enable/disable startup programs (reversible) | تفعيل/تعطيل برامج الإقلاع |
-| **Processes** | Top memory hogs + end task | أكثر العمليات استهلاكاً + إنهاء |
+| **Processes** | Top CPU/memory users, end task, priority, power plan | أكثر العمليات استهلاكاً، إنهاء، أولوية، خطة الطاقة |
+| **Services / Scheduled tasks** | Start/stop/startup type (core services protected) · third-party tasks | الخدمات (الأساسية محمية) · المهام المجدولة |
+| **Users & Groups** | Local accounts and group membership (guards against locking yourself out) | الحسابات المحلية والمجموعات (يمنع قفل حسابك) |
 | **Schedule** | Automatic weekly cleanup (Task Scheduler) — never empties the Recycle Bin | تنظيف أسبوعي تلقائي — ما يفرّغ سلة المحذوفات أبداً |
 | **History** | Cleanup log + total space freed | سجل + إجمالي المساحة الموفّرة |
 
-Also: live **Arabic ⇄ English** toggle, system tray, settings persistence, activity log, restore points, **SHA-256-verified self-update**, and a **silent CLI**: `DiskCleaner.exe /clean /silent` (the silent/scheduled cleanup never empties the Recycle Bin).
+Also: live **Arabic ⇄ English** toggle (fully mirrored right-to-left layout), dark theme throughout, sortable columns, right-click *Open file location / Copy path*, single instance (opening it again brings the running window forward), system tray, crash-safe settings, activity log, restore points (reports when Windows skips one), **SHA-256-verified self-update**, and a **silent CLI**: `DiskCleaner.exe /clean /silent` (the silent/scheduled cleanup never empties the Recycle Bin).
 
 ### Safe by design / آمن بالتصميم
 - Never touches personal files (Downloads, Documents, Desktop, Pictures, bookmarks, passwords).

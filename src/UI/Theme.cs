@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Runtime.InteropServices;
 
 namespace DiskCleaner.UI;
 
@@ -33,11 +34,99 @@ public static class Theme
         Color.FromArgb(198,176,92),
     };
 
-    public static string FormatSize(long b) => b switch
+    public static string FormatSize(long b) => Ltr(b switch
     {
         >= 1L << 30 => $"{b / 1073741824.0:N2} GB",
         >= 1L << 20 => $"{b / 1048576.0:N1} MB",
         >= 1L << 10 => $"{b / 1024.0:N0} KB",
         _ => $"{b} B"
-    };
+    });
+
+    /// <summary>حجم بالجيجا مثل "103.3 GB".</summary>
+    public static string Gb(double gb, string format = "0.##") => Ltr($"{gb.ToString(format)} GB");
+
+    /// <summary>
+    /// نص لازم يبقى من اليسار لليمين (رقم + وحدة، اسم إنجليزي) داخل واجهة عربية. بدونها
+    /// "103.3 GB" تطلع "GB 103.3" بسبب قواعد اتجاه النص (bidi). بالإنجليزي يرجع النص كما هو.
+    /// </summary>
+    public static string Ltr(string s) => DiskCleaner.Services.Loc.IsRtl ? "‪" + s + "‬" : s;
+
+    /// <summary>جزء عربي (مثل "22 نواة") يبقى متماسك داخل سطر بيه نصوص إنجليزية.</summary>
+    public static string Rtl(string s) => DiskCleaner.Services.Loc.IsRtl ? "‫" + s + "‬" : s;
+
+    // ===================== الوضع الغامق للعناصر الأصلية =====================
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetWindowTheme(IntPtr hWnd, string? subAppName, string? subIdList);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    private const int LVM_GETHEADER = 0x101F;
+
+    /// <summary>
+    /// قائمة غامقة بالكامل: رؤوس الأعمدة (كانت بيضاء) وأشرطة التمرير. على ويندوز قديم يرجع للشكل العادي بدون مشاكل.
+    /// </summary>
+    public static void DarkList(ListView lv)
+    {
+        void Apply()
+        {
+            SetWindowTheme(lv.Handle, "DarkMode_Explorer", null);
+            var header = SendMessage(lv.Handle, LVM_GETHEADER, IntPtr.Zero, IntPtr.Zero);
+            if (header != IntPtr.Zero) SetWindowTheme(header, "DarkMode_ItemsView", null);
+        }
+        if (lv.IsHandleCreated) Apply();
+        lv.HandleCreated += (_, _) => Apply();   // يتعاد إنشاؤه عند تغيير الاتجاه (RTL)
+    }
+
+    /// <summary>أشرطة تمرير/قوائم منسدلة غامقة (Panel قابل للتمرير، ComboBox).</summary>
+    public static void DarkControl(Control c, string theme = "DarkMode_Explorer")
+    {
+        if (c.IsHandleCreated) SetWindowTheme(c.Handle, theme, null);
+        c.HandleCreated += (_, _) => SetWindowTheme(c.Handle, theme, null);
+    }
+
+    // ===================== ترتيب الأعمدة =====================
+    /// <summary>
+    /// الضغط على رأس العمود يرتّب القائمة (ضغطة ثانية تعكس الترتيب). إذا الـ SubItem.Tag رقم أو تاريخ
+    /// يترتّب كقيمة (حتى "2 GB" تجي بعد "900 MB")، وإلا كنص.
+    /// </summary>
+    public static void EnableSorting(ListView lv)
+    {
+        int col = -1; bool asc = true;
+        lv.ColumnClick += (_, e) =>
+        {
+            asc = e.Column == col ? !asc : true;
+            col = e.Column;
+            lv.ListViewItemSorter = new ColumnComparer(col, asc);
+            lv.Sort();
+        };
+    }
+
+    private sealed class ColumnComparer(int col, bool asc) : System.Collections.IComparer
+    {
+        public int Compare(object? x, object? y)
+        {
+            if (x is not ListViewItem a || y is not ListViewItem b) return 0;
+            int r = Cmp(Sub(a), Sub(b));
+            return asc ? r : -r;
+        }
+
+        private ListViewItem.ListViewSubItem? Sub(ListViewItem it) => col < it.SubItems.Count ? it.SubItems[col] : null;
+
+        private static int Cmp(ListViewItem.ListViewSubItem? a, ListViewItem.ListViewSubItem? b)
+        {
+            if (a?.Tag is IComparable ta && b?.Tag is { } tb && ta.GetType() == tb.GetType()) return ta.CompareTo(tb);
+            string sa = a?.Text ?? "", sb = b?.Text ?? "";
+            if (long.TryParse(sa, out var na) && long.TryParse(sb, out var nb)) return na.CompareTo(nb);
+            return string.Compare(sa, sb, StringComparison.CurrentCultureIgnoreCase);
+        }
+    }
+
+    /// <summary>قيمة ترتيب لعمود (حجم بالبايت، نسبة، تاريخ...).</summary>
+    public static ListViewItem.ListViewSubItem AddSorted(this ListViewItem it, string text, IComparable sortKey)
+    {
+        var s = it.SubItems.Add(text);
+        s.Tag = sortKey;
+        return s;
+    }
 }

@@ -27,7 +27,7 @@ public static class History
             var list = Load();
             list.Insert(0, new CleanRecord(DateTime.Now, Math.Round(freedGb, 2), string.Join(", ", categories)));
             if (list.Count > 200) list = list.Take(200).ToList();
-            File.WriteAllText(App.HistoryFile, JsonSerializer.Serialize(list, _opts));
+            AtomicFile.WriteAllText(App.HistoryFile, JsonSerializer.Serialize(list, _opts));
         }
         catch (Exception ex) { Logger.Log($"History add failed: {ex.Message}"); }
     }

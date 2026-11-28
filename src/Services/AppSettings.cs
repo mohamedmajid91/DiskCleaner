@@ -26,7 +26,7 @@ public class AppSettings
 
     public void Save()
     {
-        try { File.WriteAllText(App.SettingsFile, JsonSerializer.Serialize(this, _opts)); }
+        try { AtomicFile.WriteAllText(App.SettingsFile, JsonSerializer.Serialize(this, _opts)); }
         catch (Exception ex) { Logger.Log($"Settings save failed: {ex.Message}"); }
     }
 }

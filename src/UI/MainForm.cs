@@ -11,8 +11,14 @@ public partial class MainForm : Form
 {
     private readonly AppSettings _settings;
     private readonly List<CleanCategory> _cats = Cleaner.Build();
-    private readonly Dictionary<string, CheckBox> _checks = new();
-    private readonly Dictionary<string, Label> _sizeLabels = new();
+    // فئات التنظيف: قائمة بمربعات اختيار (تنعكس صح بالعربي، بعكس لوحة التمرير القديمة)
+    private readonly Dictionary<string, ListViewItem> _checks = new();
+    private readonly Dictionary<string, ListViewItem.ListViewSubItem> _sizeLabels = new();
+    private ListView _catList = null!;
+    private HashSet<string> _catUnchecked = new();        // الفئات اللي المستخدم شال علامتها (المصدر الوحيد للحفظ والتنظيف)
+    // true لحد ما النافذة تظهر، وأثناء تغيير اللغة: القائمة ترسل ItemChecked وهي بعدها تنبني،
+    // وقراءة Checked وقتها ترمي استثناء (index -1)، فما نحفظ الإعدادات بهالفترة
+    private bool _loadingSettings = true;
     private readonly Dictionary<string, long> _sizes = new();
 
     // الهيكل الجديد
@@ -28,7 +34,7 @@ public partial class MainForm : Form
                  _tpServices = null!, _tpTasks = null!, _tpForce = null!;
 
     // عناصر تبويب التنظيف
-    private Panel _ramBar = null!, _cpuBar = null!, _catPanel = null!, _chart = null!;
+    private Panel _ramBar = null!, _cpuBar = null!, _chart = null!;
     private Label _info = null!, _total = null!, _status = null!;
     private Button _btnAnalyze = null!, _btnClean = null!, _btnRam = null!;
     private CheckBox _chkAuto = null!, _chkRestore = null!;
@@ -52,6 +58,19 @@ public partial class MainForm : Form
     private bool _analyzed;
     private long _lastTotal;
 
+    // القائمة الجانبية + اللوحة الرئيسية
+    private Label _lblVer = null!;
+    private Panel _drivesPanel = null!;
+    private List<DriveInfo> _drives = new();
+    private DateTime _drivesAt = DateTime.MinValue;
+    private double _totalFreed;
+    private string _cpuName = "", _winName = "";
+    private readonly HashSet<Panel> _loaded = new();      // أقسام انحمّلت قائمتها أول مرة
+    private EventWaitHandle? _showEvent;
+
+    /// <summary>تحرير الرام التلقائي يشتغل بس إذا الاستخدام وصل لهالنسبة (التحرير الدائم يبطّئ الجهاز).</summary>
+    private const int AutoRamThreshold = 85;
+
     // Win32 للسحب وتغيير الحجم
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool ReleaseCapture();
     [LibraryImport("user32.dll")] private static partial IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
@@ -60,10 +79,21 @@ public partial class MainForm : Form
     {
         _settings = AppSettings.Load();
         Loc.Lang = _settings.Lang;
+        _totalFreed = History.TotalFreedGb();
+        _cpuName = SystemInfo.CpuName();
+        _winName = SystemInfo.WindowsVersion();
         BuildUi();
         ApplySettings();
         ApplyLanguage();
-        Shown += async (_, _) => { ApplyLanguage(); ShowSection(0); await CheckUpdate(announce: false); };
+        Shown += async (_, _) => { ApplyLanguage(); _loadingSettings = false; ShowSection(0); await CheckUpdate(announce: false); };
+
+        // إذا المستخدم فتح البرنامج مرة ثانية، النسخة الثانية تطلب من هذي تظهر (Program.cs)
+        try
+        {
+            _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShowEventName);
+            ThreadPool.RegisterWaitForSingleObject(_showEvent, (_, _) => { if (IsHandleCreated) BeginInvoke(ShowApp); }, null, -1, false);
+        }
+        catch (Exception ex) { Logger.Log($"Show event failed: {ex.Message}"); }
     }
 
     // ===================== الهيكل =====================
@@ -89,7 +119,8 @@ public partial class MainForm : Form
         _titleBar.MouseDoubleClick += (_, _) => ToggleMaximize();
         Controls.Add(_titleBar);
 
-        _titleLbl = new Label { Text = "Disk & RAM Cleaner", Font = new Font("Segoe UI", 13F, FontStyle.Bold),
+        // UseMnemonic = false: بدونها علامة & تختفي ("Disk  RAM Cleaner")
+        _titleLbl = new Label { Text = "Disk & RAM Cleaner", Font = new Font("Segoe UI", 13F, FontStyle.Bold), UseMnemonic = false,
             ForeColor = Color.White, BackColor = Color.Transparent, Location = new(16, 9), Size = new(360, 28) };
         _titleLbl.MouseDown += TitleDrag;
         _titleBar.Controls.Add(_titleLbl);
@@ -147,30 +178,33 @@ public partial class MainForm : Form
         AddNav("tabSchedule",  _tpSched);
         AddNav("tabHistory",   _tpHistory);
 
-        // أسفل القائمة: اللغة + التحديث + الإصدار
-        _btnLang = new Button { Size = new(150, 30), Location = new(15, 470), FlatStyle = FlatStyle.Flat,
-            BackColor = Theme.Gray, ForeColor = Theme.TextCol, Font = Theme.Main, Cursor = Cursors.Hand, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+        // أسفل القائمة: اللغة + التحديث + الإصدار (مواقعها تنحسب بـ LayoutSidebar حسب ارتفاع النافذة)
+        _btnLang = new Button { Size = new(150, 30), FlatStyle = FlatStyle.Flat,
+            BackColor = Theme.Gray, ForeColor = Theme.TextCol, Font = Theme.Main, Cursor = Cursors.Hand };
         _btnLang.FlatAppearance.BorderSize = 0;
         _btnLang.Click += (_, _) => { Loc.Lang = Loc.Lang == "ar" ? "en" : "ar"; ApplyLanguage(); SaveSettings(); };
         _sidebar.Controls.Add(_btnLang);
 
-        _lnkUpdate = new LinkLabel { LinkColor = Theme.Link, ActiveLinkColor = Theme.AccentH, Font = Theme.Main,
-            Location = new(15, 506), Size = new(160, 20), Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+        _lnkUpdate = new LinkLabel { LinkColor = Theme.Link, ActiveLinkColor = Theme.AccentH, Font = Theme.Main, Size = new(160, 20) };
         _lnkUpdate.LinkClicked += async (_, _) => await CheckUpdate();
         _sidebar.Controls.Add(_lnkUpdate);
 
-        var botAnchor = AnchorStyles.Bottom | AnchorStyles.Left;
-        _lblDevBy = new Label { ForeColor = Theme.Muted, Font = new Font("Segoe UI", 8F), Location = new(15, 556), Size = new(160, 15), Anchor = botAnchor };
-        _credit = new Label { Text = "Mohammed Majid", ForeColor = Theme.TextCol, Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
-            Location = new(15, 571), Size = new(160, 22), Anchor = botAnchor };
-        var lblVer = new Label { Text = $"v{App.Version}", ForeColor = Theme.Accent, Font = new Font("Segoe UI", 8F, FontStyle.Bold),
-            Location = new(15, 594), Size = new(160, 15), Anchor = botAnchor };
-        _sidebar.Controls.AddRange(new Control[] { _lblDevBy, _credit, lblVer });
+        _lblDevBy = new Label { ForeColor = Theme.Muted, Font = new Font("Segoe UI", 8F), Size = new(160, 15) };
+        _credit = new Label { Text = "Mohammed Majid", ForeColor = Theme.TextCol, Font = new Font("Segoe UI", 10.5F, FontStyle.Bold), Size = new(160, 22) };
+        _lblVer = new Label { Text = $"v{App.Version}", ForeColor = Theme.Accent, Font = new Font("Segoe UI", 8F, FontStyle.Bold), Size = new(160, 15) };
+        _sidebar.Controls.AddRange(new Control[] { _lblDevBy, _credit, _lblVer });
+        _sidebar.Resize += (_, _) => LayoutSidebar();
+        LayoutSidebar();
 
-        // مؤقتات
-        _ramTimer = new System.Windows.Forms.Timer { Interval = 600000 };
-        _ramTimer.Tick += (_, _) => { DiskCleaner.Core.NativeMemory.FreeAll(); UpdateHeader(); _status.Text = $"{Loc.T("ramDone")} @ {DateTime.Now:HH:mm}"; Logger.Log("Auto RAM free");
-            if (!Visible) _tray.ShowBalloonTip(1500, "Disk & RAM Cleaner", Loc.T("ramDone"), ToolTipIcon.Info); };
+        // مؤقتات: تحرير الرام التلقائي يفحص كل 5 دقائق ويحرّر بس إذا الاستخدام عالي
+        _ramTimer = new System.Windows.Forms.Timer { Interval = 300000 };
+        _ramTimer.Tick += async (_, _) =>
+        {
+            if (SystemInfo.GetRam().usedPct < AutoRamThreshold) return;
+            await Task.Run(DiskCleaner.Core.NativeMemory.FreeAll);
+            UpdateHeader(); _status.Text = $"{Loc.T("ramDone")} @ {DateTime.Now:HH:mm}"; Logger.Log("Auto RAM free (high usage)");
+            if (!Visible) _tray.ShowBalloonTip(1500, "Disk & RAM Cleaner", Loc.T("ramDone"), ToolTipIcon.Info);
+        };
         _cpuTimer = new System.Windows.Forms.Timer { Interval = 1500 };
         _cpuTimer.Tick += (_, _) =>
         {
@@ -203,8 +237,7 @@ public partial class MainForm : Form
     private void AddNav(string key, Panel panel)
     {
         int idx = _sections.Count;
-        // 13 عنصر × 35 = 455 بكسل: تبقى فوق زر اللغة (y = 470) بأصغر حجم للنافذة
-        var b = new Button { Size = new(180, 33), Location = new(0, idx * 35), FlatStyle = FlatStyle.Flat,
+        var b = new Button { Size = new(180, 33), FlatStyle = FlatStyle.Flat, UseMnemonic = false,   // "Users & Groups"
             BackColor = Theme.Panel, ForeColor = Theme.Muted, Font = Theme.Main, Cursor = Cursors.Hand,
             TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(18, 0, 0, 0) };
         b.FlatAppearance.BorderSize = 0;
@@ -213,6 +246,29 @@ public partial class MainForm : Form
         b.Click += (_, _) => ShowSection(captured);
         _sidebar.Controls.Add(b);
         _sections.Add((b, panel, key));
+    }
+
+    /// <summary>
+    /// يرتّب القائمة الجانبية حسب ارتفاعها الفعلي: الأجزاء السفلية تلتصق بالأسفل، وأزرار الأقسام تتقلّص
+    /// إذا المساحة ما تكفي (قبل كان زر اللغة يختفي تحت القائمة على بعض الشاشات).
+    /// </summary>
+    private void LayoutSidebar()
+    {
+        int h = _sidebar.ClientSize.Height;
+        if (h <= 0 || _lblVer == null) return;
+        _lblVer.Location    = new(15, h - 24);
+        _credit.Location    = new(15, _lblVer.Top - 23);
+        _lblDevBy.Location  = new(15, _credit.Top - 15);
+        _lnkUpdate.Location = new(15, _lblDevBy.Top - 30);
+        _btnLang.Location   = new(15, _lnkUpdate.Top - 36);
+
+        int n = Math.Max(1, _sections.Count);
+        int step = Math.Clamp((_btnLang.Top - 8) / n, 26, 40);
+        for (int i = 0; i < _sections.Count; i++)
+        {
+            _sections[i].nav.Location = new(0, i * step);
+            _sections[i].nav.Size = new(_sidebar.ClientSize.Width, step - 2);
+        }
     }
 
     private void ShowSection(int index)
@@ -224,8 +280,22 @@ public partial class MainForm : Form
             _sections[i].nav.BackColor = on ? Theme.Accent : Theme.Panel;
             _sections[i].nav.ForeColor = on ? Color.White : Theme.Muted;
         }
-        if (index >= 0 && index < _sections.Count) _sections[index].panel.BringToFront();
-        if (_tpDashboard.Visible) RefreshDashboard();
+        if (index < 0 || index >= _sections.Count) return;
+        var panel = _sections[index].panel;
+        panel.BringToFront();
+        if (panel == _tpDashboard) { _drivesAt = DateTime.MinValue; RefreshDashboard(); }
+        if (panel == _tpProc) RefreshPowerName();
+
+        // أول مرة يفتح القسم: نحمّل القائمة تلقائياً بدل ما تبقى فارغة لحد ما يضغط "تحديث"
+        if (_loaded.Add(panel))
+        {
+            if (panel == _tpStartup) RefreshStartup();
+            else if (panel == _tpProc) RefreshProc();
+            else if (panel == _tpServices) RefreshSvc();
+            else if (panel == _tpTasks) RefreshTasks();
+            else if (panel == _tpUsers) _ = RefreshUsers();
+            else if (panel == _tpUninstall) _ = RefreshApps();
+        }
     }
 
     private Button WinBtn(string text, Color hover)
@@ -279,7 +349,7 @@ public partial class MainForm : Form
     // ===================== اللوحة الرئيسية =====================
     private void BuildDashboard(Panel tp)
     {
-        var head = new Label { Text = "", Font = new Font("Segoe UI", 16F, FontStyle.Bold), ForeColor = Theme.TextCol,
+        var head = new Label { Text = "", Font = new Font("Segoe UI", 16F, FontStyle.Bold), ForeColor = Theme.TextCol, UseMnemonic = false,
             Location = new(4, 4), Size = new(600, 34), Name = "dashHead" };
         tp.Controls.Add(head);
 
@@ -298,12 +368,54 @@ public partial class MainForm : Form
         tp.Controls.Add(_cpuInfoLbl);
 
         _btnBoost = MakeBtn(4, 316, 300, Color.FromArgb(45,140,110), Color.FromArgb(56,160,126)); _btnBoost.Name = "dashBoost";
-        _btnBoost.Click += (_, _) => RunBoost();
+        _btnBoost.Click += async (_, _) => await RunBoost();
         var bRam = MakeBtn(312, 316, 200, Theme.Purple, Theme.PurpleH); bRam.Name = "dashRam";
-        bRam.Click += (_, _) => RunFreeRam();
+        bRam.Click += async (_, _) => await RunFreeRam();
         var bClean = MakeBtn(520, 316, 210, Theme.Accent, Theme.AccentH); bClean.Name = "dashClean";
         bClean.Click += (_, _) => ShowSection(1);
         tp.Controls.AddRange(new Control[] { _btnBoost, bRam, bClean });
+
+        // الأقراص: المساحة المستخدمة لكل قرص (كانت المساحة تحت فارغة)
+        _drivesPanel = new Panel { Location = new(4, 372), Size = new(728, 230), BackColor = Theme.Panel,
+            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
+        _drivesPanel.Paint += DrivesPanel_Paint;
+        _drivesPanel.Resize += (_, _) => _drivesPanel.Invalidate();
+        tp.Controls.Add(_drivesPanel);
+    }
+
+    private void DrivesPanel_Paint(object? sender, PaintEventArgs e)
+    {
+        // الرسم داخل اللوحة ما ينعكس تلقائياً بالعربي، فنعكسه هنا: الاسم يمين، المعلومات يسار، والشريط يتعبّى من اليمين
+        var g = e.Graphics; int w = _drivesPanel.ClientSize.Width;
+        if (w <= 0) return;
+        bool rtl = Loc.IsRtl;
+        using var title = new Font("Segoe UI", 9F, FontStyle.Bold);
+        using var small = new Font("Segoe UI", 9F);
+        var start = TextFlags(TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        var end   = TextFlags(TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis, alignEnd: true);
+        TextRenderer.DrawText(g, Loc.T("drives"), title, new Rectangle(14, 8, w - 28, 22), Theme.Muted, start);
+
+        int y = 38;
+        foreach (var d in _drives)
+        {
+            long total, free; string label;
+            try { total = d.TotalSize; free = d.AvailableFreeSpace; label = string.IsNullOrWhiteSpace(d.VolumeLabel) ? d.Name : $"{d.Name}  {d.VolumeLabel}"; }
+            catch { continue; }
+            if (total <= 0) continue;
+            double used = 1.0 - (double)free / total;
+            string info = string.Format(Loc.T("freeOf"), Theme.FormatSize(free), Theme.FormatSize(total));
+            var nameRect = new Rectangle(rtl ? w / 2 : 14, y, w / 2 - 14, 20);
+            var infoRect = new Rectangle(rtl ? 14 : w / 2, y, w / 2 - 14, 20);
+            TextRenderer.DrawText(g, Theme.Ltr(label), small, nameRect, Theme.TextCol, start);
+            TextRenderer.DrawText(g, info, small, infoRect, Theme.Muted, end);
+            var bar = new Rectangle(14, y + 22, w - 28, 8);
+            using (var bg = new SolidBrush(Theme.Gray)) g.FillRectangle(bg, bar);
+            var col = used < 0.75 ? Theme.Accent : used < 0.9 ? Color.FromArgb(230, 160, 40) : Color.FromArgb(215, 70, 70);
+            int fw = (int)(bar.Width * used);
+            using (var fb = new SolidBrush(col)) g.FillRectangle(fb, rtl ? bar.Right - fw : bar.Left, bar.Top, fw, bar.Height);
+            y += 44;
+            if (y > _drivesPanel.ClientSize.Height - 30) break;
+        }
     }
 
     private Label AddCard(Panel parent, int x, int y, Color accent, string titleName, out Label title)
@@ -317,14 +429,35 @@ public partial class MainForm : Form
         return val;
     }
 
+    /// <summary>
+    /// اتجاه النص للرسم اليدوي (TextRenderer): بالعربي من اليمين ومحاذاة البداية يمين.
+    /// <paramref name="alignEnd"/> = محاذاة نهاية السطر (يسار بالعربي، يمين بالإنجليزي).
+    /// </summary>
+    private static TextFormatFlags TextFlags(TextFormatFlags extra, bool alignEnd = false)
+    {
+        bool right = Loc.IsRtl ^ alignEnd;
+        return extra | (right ? TextFormatFlags.Right : TextFormatFlags.Left) | (Loc.IsRtl ? TextFormatFlags.RightToLeft : 0);
+    }
+
     private void RefreshDashboard()
     {
-        _cardDiskVal.Text = $"{SystemInfo.GetFreeGB()} GB";
+        _cardDiskVal.Text = Theme.Gb(SystemInfo.GetFreeGB());
         var r = SystemInfo.GetRam();
         _cardRamVal.Text = $"{r.usedPct}%";
         _cardCpuVal.Text = $"{_cpuPct}%";
-        _cardFreedVal.Text = $"{History.TotalFreedGb():N1} GB";
-        _cpuInfoLbl.Text = $"{SystemInfo.CpuName()}  ·  {Environment.ProcessorCount} {Loc.T("cores")}";
+        _cardFreedVal.Text = Theme.Gb(_totalFreed, "N1");
+        var up = SystemInfo.Uptime();
+        string upText = up.TotalDays >= 1 ? $"{(int)up.TotalDays}{Loc.T("dayShort")} {up.Hours}{Loc.T("hourShort")}" : $"{up.Hours}{Loc.T("hourShort")} {up.Minutes}{Loc.T("minShort")}";
+        // الأجزاء الإنجليزية محمية باتجاه يسار-يمين حتى ما تتلخبط الجملة بالعربي
+        _cpuInfoLbl.Text = $"{Theme.Ltr(_cpuName)}  ·  {Theme.Rtl($"{Environment.ProcessorCount} {Loc.T("cores")}")}  ·  {Theme.Ltr(_winName)}  ·  {Theme.Rtl($"{Loc.T("uptime")} {upText}")}";
+
+        // الأقراص كل 30 ثانية بس (قراءتها أبطأ من الرام/المعالج)
+        if ((DateTime.Now - _drivesAt).TotalSeconds >= 30)
+        {
+            _drivesAt = DateTime.Now;
+            _drives = SystemInfo.FixedDrives().ToList();
+            _drivesPanel.Invalidate();
+        }
     }
 
     private void CpuGraph_Paint(object? sender, PaintEventArgs e)
@@ -333,8 +466,8 @@ public partial class MainForm : Form
         if (w <= 0 || h <= 0) return;
         using (var bg = new SolidBrush(Theme.Panel)) g.FillRectangle(bg, 0, 0, w, h);
         using (var grid = new Pen(Color.FromArgb(60, 64, 72))) for (int i = 1; i < 4; i++) { int gy = h * i / 4; g.DrawLine(grid, 0, gy, w, gy); }
-        using (var f = new Font("Segoe UI", 8F, FontStyle.Bold)) using (var tb = new SolidBrush(Theme.Muted))
-            g.DrawString($"{Loc.T("cpuHistory")}  {_cpuPct}%", f, tb, 6, 4);
+        using (var f = new Font("Segoe UI", 8F, FontStyle.Bold))
+            TextRenderer.DrawText(g, $"{Loc.T("cpuHistory")}  {Theme.Ltr($"{_cpuPct}%")}", f, new Rectangle(6, 4, w - 12, 18), Theme.Muted, TextFlags(TextFormatFlags.VerticalCenter));
         if (_cpuHistory.Count < 2) return;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         int n = _cpuHistory.Count; var pts = new PointF[n];
@@ -347,44 +480,54 @@ public partial class MainForm : Form
     {
         var wideLR = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
-        _info = new Label { ForeColor = Theme.Muted, Location = new(4, 4), Size = new(680, 20), Anchor = wideLR };
+        _info = new Label { ForeColor = Theme.Muted, Location = new(4, 4), Size = new(724, 20), Anchor = wideLR };
         tp.Controls.Add(_info);
 
-        _ramBar = new Panel { Location = new(4, 28), Size = new(680, 18), Anchor = wideLR };
+        _ramBar = new Panel { Location = new(4, 28), Size = new(724, 18), Anchor = wideLR };
         _ramBar.Paint += RamBar_Paint; _ramBar.Resize += (_, _) => _ramBar.Invalidate();
         tp.Controls.Add(_ramBar);
 
-        _cpuBar = new Panel { Location = new(4, 48), Size = new(680, 18), Anchor = wideLR };
+        _cpuBar = new Panel { Location = new(4, 48), Size = new(724, 18), Anchor = wideLR };
         _cpuBar.Paint += CpuBar_Paint; _cpuBar.Resize += (_, _) => _cpuBar.Invalidate();
         tp.Controls.Add(_cpuBar);
 
-        _catPanel = new Panel { Location = new(4, 72), Size = new(680, 210), BackColor = Theme.Panel, AutoScroll = true,
-            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
-        tp.Controls.Add(_catPanel);
-        int y = 10;
+        _catList = MakeList(4, 72, 724, 216);
+        _catList.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        _catList.CheckBoxes = true; _catList.HeaderStyle = ColumnHeaderStyle.None;
+        var colName = _catList.Columns.Add("", 520);
+        var colSize = _catList.Columns.Add("", 170, HorizontalAlignment.Right);
+        _catList.Resize += (_, _) => colName.Width = Math.Max(120, _catList.ClientSize.Width - colSize.Width - 4);
+        tp.Controls.Add(_catList);
         foreach (var c in _cats)
         {
-            var cb = new CheckBox { ForeColor = Theme.TextCol, Font = Theme.Main, Location = new(14, y), Size = new(340, 24), Checked = true };
-            cb.CheckedChanged += (_, _) => SaveSettings();
-            _catPanel.Controls.Add(cb); _checks[c.Key] = cb;
-            var sl = new Label { Text = "--", ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleRight, Location = new(400, y), Size = new(160, 24) };
-            _catPanel.Controls.Add(sl); _sizeLabels[c.Key] = sl;
-            y += 30;
+            var it = new ListViewItem(c.Name(Loc.Lang)) { Checked = true, UseItemStyleForSubItems = false, Tag = c.Key };
+            var size = it.SubItems.Add("--"); size.ForeColor = Theme.Muted;
+            _catList.Items.Add(it);
+            _checks[c.Key] = it; _sizeLabels[c.Key] = size;
         }
+        // القائمة تنبني أول مرة يفتح القسم (وتنعاد عند تغيير اللغة) وترسل ItemChecked لكل عنصر وقتها،
+        // وقراءة باقي العناصر بهاللحظة ترمي استثناء. فنقرا العنصر نفسه بس، ونحفظ إذا تغيّر فعلاً.
+        _catList.ItemChecked += (_, e) =>
+        {
+            if (e.Item.Tag is not string key) return;
+            bool chk; try { chk = e.Item.Checked; } catch { return; }
+            bool changed = chk ? _catUnchecked.Remove(key) : _catUnchecked.Add(key);
+            if (changed && !_loadingSettings) SaveSettings();
+        };
 
-        _total = new Label { Font = Theme.Bold, ForeColor = Theme.AccentH, Location = new(4, 296), Size = new(680, 22),
+        _total = new Label { Font = Theme.Bold, ForeColor = Theme.AccentH, Location = new(4, 296), Size = new(724, 22),
             Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
         tp.Controls.Add(_total);
 
-        _chart = new Panel { Location = new(4, 322), Size = new(680, 20), Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
+        _chart = new Panel { Location = new(4, 322), Size = new(724, 20), Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
         _chart.Paint += Chart_Paint; _chart.Resize += (_, _) => _chart.Invalidate();
         tp.Controls.Add(_chart);
 
-        _progress = new ProgressBar { Location = new(4, 348), Size = new(680, 14), Style = ProgressBarStyle.Continuous, Visible = false,
+        _progress = new ProgressBar { Location = new(4, 348), Size = new(724, 14), Style = ProgressBarStyle.Continuous, Visible = false,
             Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
         tp.Controls.Add(_progress);
 
-        _status = new Label { ForeColor = Theme.Muted, Location = new(4, 366), Size = new(680, 20),
+        _status = new Label { ForeColor = Theme.Muted, Location = new(4, 366), Size = new(724, 20),
             Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
         tp.Controls.Add(_status);
 
@@ -392,9 +535,9 @@ public partial class MainForm : Form
         _btnClean   = MakeBtn(224, 392, 220, Theme.Accent, Theme.AccentH);
         _btnRam     = MakeBtn(454, 392, 230, Theme.Purple, Theme.PurpleH);
         foreach (var b in new[] { _btnAnalyze, _btnClean, _btnRam }) b.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-        _btnAnalyze.Click += (_, _) => RunAnalyze();
-        _btnClean.Click   += (_, _) => RunClean();
-        _btnRam.Click     += (_, _) => RunFreeRam();
+        _btnAnalyze.Click += async (_, _) => await RunAnalyze();
+        _btnClean.Click   += async (_, _) => await RunClean();
+        _btnRam.Click     += async (_, _) => await RunFreeRam();
         tp.Controls.AddRange(new Control[] { _btnAnalyze, _btnClean, _btnRam });
 
         _chkAuto = new CheckBox { ForeColor = Theme.TextCol, Font = Theme.Main, Location = new(4, 444), Size = new(680, 22), Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
@@ -416,14 +559,23 @@ public partial class MainForm : Form
         return b;
     }
     private static ListView MakeList(int x, int y, int w, int h)
-        => new() { Location = new(x, y), Size = new(w, h), View = View.Details, FullRowSelect = true, BackColor = Theme.Panel, ForeColor = Theme.TextCol, BorderStyle = BorderStyle.FixedSingle };
+    {
+        var lv = new ListView { Location = new(x, y), Size = new(w, h), View = View.Details, FullRowSelect = true,
+            BackColor = Theme.Panel, ForeColor = Theme.TextCol, BorderStyle = BorderStyle.FixedSingle };
+        Theme.DarkList(lv);   // رؤوس الأعمدة كانت بيضاء
+        return lv;
+    }
 
     private void BuildTray()
     {
         var ctx = new ContextMenuStrip();
         _miShow = new ToolStripMenuItem("Show app", null, (_, _) => ShowApp());
-        _miRam  = new ToolStripMenuItem("Free RAM now", null, (_, _) => { DiskCleaner.Core.NativeMemory.FreeAll(); _ramPct = SystemInfo.GetRam().usedPct; _ramBar.Invalidate();
-            _tray.ShowBalloonTip(1500, "Disk & RAM Cleaner", Loc.T("ramDone"), ToolTipIcon.Info); });
+        _miRam  = new ToolStripMenuItem("Free RAM now", null, async (_, _) =>
+        {
+            await Task.Run(DiskCleaner.Core.NativeMemory.FreeAll);
+            _ramPct = SystemInfo.GetRam().usedPct; _ramBar.Invalidate();
+            _tray.ShowBalloonTip(1500, "Disk & RAM Cleaner", Loc.T("ramDone"), ToolTipIcon.Info);
+        });
         _miExit = new ToolStripMenuItem("Exit", null, (_, _) => Close());
         ctx.Items.AddRange(new ToolStripItem[] { _miShow, _miRam, new ToolStripSeparator(), _miExit });
         _tray = new NotifyIcon { Icon = Icon ?? SystemIcons.Application, Text = "Disk & RAM Cleaner", Visible = true, ContextMenuStrip = ctx };
@@ -466,15 +618,19 @@ public partial class MainForm : Form
     {
         var (pct, freeGb) = SystemInfo.GetRam();
         _ramPct = pct;
-        _info.Text = $"{Loc.T("diskFree")} {SystemInfo.GetFreeGB()} GB    |    {Loc.T("ramUsed")} {pct}%  ({Loc.T("free")} {freeGb} GB)";
+        _info.Text = $"{Loc.T("diskFree")} {Theme.Gb(SystemInfo.GetFreeGB())}    |    {Loc.T("ramUsed")} {pct}%  ({Loc.T("free")} {Theme.Gb(freeGb)})";
         _ramBar.Invalidate();
     }
 
     private void ApplyLanguage()
     {
+        // تغيير الاتجاه يعيد إنشاء القوائم (ItemChecked يشتغل وهي تنبني): لا نحفظ أثناءه
+        bool wasLoading = _loadingSettings; _loadingSettings = true;
         SuspendLayout();
         RightToLeft = Loc.IsRtl ? RightToLeft.Yes : RightToLeft.No;
         RightToLeftLayout = Loc.IsRtl;
+        // القوائم ما تنعكس مع النافذة: بدون هذا أول عمود ومربعات الاختيار تبقى يسار بالعربي
+        foreach (var lv in AllControls(this).OfType<ListView>()) lv.RightToLeftLayout = Loc.IsRtl;
         _titleLbl.Text = Loc.T("title");
         _btnLang.Text = Loc.T("langBtn"); _lnkUpdate.Text = Loc.T("checkUpdate"); _lblDevBy.Text = Loc.T("developedBy");
         foreach (var s in _sections) s.nav.Text = "  " + Loc.T(s.key);
@@ -500,85 +656,132 @@ public partial class MainForm : Form
         ApplyTabsLanguage(); ApplyUninstallLanguage(); ApplyUsersLanguage(); ApplySystemLanguage(); ApplyForceLanguage();
         UpdateHeader();
         ResumeLayout(); Refresh();
+        _loadingSettings = wasLoading;
+    }
+
+    private static IEnumerable<Control> AllControls(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            yield return c;
+            foreach (var d in AllControls(c)) yield return d;
+        }
     }
 
     private static void SetText(Panel p, string name, string text) { var c = p.Controls.Find(name, true); if (c.Length > 0) c[0].Text = text; }
     private static void SetBtn(Panel p, string name, string text) { var c = p.Controls.Find(name, true); if (c.Length > 0) c[0].Text = text; }
 
     // ===================== إجراءات التنظيف =====================
-    private void RunAnalyze()
+    // الشغل الثقيل كله بالخلفية (Task.Run): الواجهة تبقى تستجيب بدل ما "تعلگ" لحد ما يخلص.
+    private void SetCleanBusy(bool busy)
     {
-        _btnAnalyze.Enabled = _btnClean.Enabled = false;
-        _progress.Maximum = _cats.Count; _progress.Value = 0; _progress.Visible = true;
-        long total = 0; int i = 0;
-        foreach (var c in _cats)
-        {
-            i++; _status.Text = $"{Loc.T("analyzing")}: {c.Name(Loc.Lang)}..."; Application.DoEvents();
-            long s = Cleaner.GetSize(c); _sizes[c.Key] = s; _sizeLabels[c.Key].Text = Theme.FormatSize(s);
-            total += s; _progress.Value = i; Application.DoEvents();
-        }
-        _analyzed = true; _lastTotal = total;
-        int idx = 0; foreach (var c in _cats) { _sizeLabels[c.Key].ForeColor = _sizes[c.Key] > 0 ? Theme.Palette[idx % Theme.Palette.Length] : Theme.Muted; idx++; }
-        _total.Text = $"{Loc.T("totalClean")}: {Theme.FormatSize(total)}";
-        _status.Text = Loc.T("doneAnalyze"); UpdateHeader(); _chart.Invalidate();
-        Logger.Log($"Analyzed. Total: {Theme.FormatSize(total)}");
-        _progress.Value = 0; _progress.Visible = false;
-        _btnAnalyze.Enabled = _btnClean.Enabled = true;
+        _btnAnalyze.Enabled = _btnClean.Enabled = _btnRam.Enabled = !busy;
+        _catList.Enabled = !busy;
+        UseWaitCursor = busy;
     }
 
-    private void RunClean()
+    private async Task RunAnalyze()
     {
-        var sel = _cats.Where(c => _checks[c.Key].Checked).ToList();
+        SetCleanBusy(true);
+        try
+        {
+            _progress.Maximum = _cats.Count; _progress.Value = 0; _progress.Visible = true;
+            long total = 0; int i = 0;
+            foreach (var c in _cats)
+            {
+                i++; _status.Text = $"{Loc.T("analyzing")}: {c.Name(Loc.Lang)}...";
+                long s = await Task.Run(() => Cleaner.GetSize(c));
+                _sizes[c.Key] = s; _sizeLabels[c.Key].Text = Theme.FormatSize(s);
+                total += s; _progress.Value = i;
+            }
+            _analyzed = true; _lastTotal = total;
+            int idx = 0; foreach (var c in _cats) { _sizeLabels[c.Key].ForeColor = _sizes[c.Key] > 0 ? Theme.Palette[idx % Theme.Palette.Length] : Theme.Muted; idx++; }
+            _total.Text = $"{Loc.T("totalClean")}: {Theme.FormatSize(total)}";
+            _status.Text = Loc.T("doneAnalyze"); UpdateHeader(); _chart.Invalidate();
+            Logger.Log($"Analyzed. Total: {Theme.FormatSize(total)}");
+        }
+        finally { _progress.Value = 0; _progress.Visible = false; SetCleanBusy(false); }
+    }
+
+    private async Task RunClean()
+    {
+        var sel = _cats.Where(c => !_catUnchecked.Contains(c.Key)).ToList();
         if (sel.Count == 0) { MessageBox.Show(Loc.T("noSelect"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
         string names = string.Join("\n", sel.Select(c => "- " + c.Name(Loc.Lang)));
         if (MessageBox.Show($"{Loc.T("willDelete")}\n\n{names}\n\n{Loc.T("permanent")}", Loc.T("confirmTitle"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-        double before = SystemInfo.GetFreeGB();
-        _btnAnalyze.Enabled = _btnClean.Enabled = false;
-        if (_chkRestore.Checked) { _status.Text = Loc.T("restoring"); Application.DoEvents(); CreateRestorePoint(); }
-        _progress.Maximum = sel.Count; _progress.Value = 0; _progress.Visible = true; int i = 0;
-        foreach (var c in sel)
+
+        SetCleanBusy(true);
+        try
         {
-            i++; _status.Text = $"{Loc.T("cleaning")}: {c.Name(Loc.Lang)}..."; Application.DoEvents();
-            Cleaner.Clean(c); _sizeLabels[c.Key].Text = "0 B"; _sizes[c.Key] = 0; _progress.Value = i; Application.DoEvents();
+            if (_chkRestore.Checked)
+            {
+                _status.Text = Loc.T("restoring");
+                var rp = await Task.Run(CreateRestorePoint);
+                if (rp == RestorePointResult.Failed &&
+                    MessageBox.Show(Loc.T("restoreFailed"), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                { _status.Text = ""; return; }
+                if (rp == RestorePointResult.SkippedRecent) _status.Text = Loc.T("restoreRecent");
+            }
+
+            double before = SystemInfo.GetFreeGB();
+            _progress.Maximum = sel.Count; _progress.Value = 0; _progress.Visible = true; int i = 0;
+            foreach (var c in sel)
+            {
+                i++; _status.Text = $"{Loc.T("cleaning")}: {c.Name(Loc.Lang)}...";
+                await Task.Run(() => Cleaner.Clean(c));
+                _sizeLabels[c.Key].Text = Theme.FormatSize(0); _sizes[c.Key] = 0; _progress.Value = i;
+            }
+            double after = SystemInfo.GetFreeGB(); double freed = Math.Round(after - before, 2);
+            UpdateHeader(); _chart.Invalidate(); _status.Text = Loc.T("doneClean");
+            History.Add(freed, sel.Select(c => c.Key)); _totalFreed = History.TotalFreedGb(); RefreshHistory();
+            Logger.Log($"Cleaned [{string.Join(", ", sel.Select(c => c.Key))}]. Freed {freed} GB");
+            MessageBox.Show($"{Loc.T("cleanOk")}\n\n{Loc.T("before")}: {before} GB\n{Loc.T("after")}: {after} GB\n{Loc.T("freed")}: {freed} GB", Loc.T("resultTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-        double after = SystemInfo.GetFreeGB(); double freed = Math.Round(after - before, 2);
-        UpdateHeader(); _chart.Invalidate(); _status.Text = Loc.T("doneClean");
-        _progress.Value = 0; _progress.Visible = false;
-        History.Add(freed, sel.Select(c => c.Key)); RefreshHistory();
-        Logger.Log($"Cleaned [{string.Join(", ", sel.Select(c => c.Key))}]. Freed {freed} GB");
-        _btnAnalyze.Enabled = _btnClean.Enabled = true;
-        MessageBox.Show($"{Loc.T("cleanOk")}\n\n{Loc.T("before")}: {before} GB\n{Loc.T("after")}: {after} GB\n{Loc.T("freed")}: {freed} GB", Loc.T("resultTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+        finally { _progress.Value = 0; _progress.Visible = false; SetCleanBusy(false); }
     }
 
-    private void RunFreeRam()
+    private async Task RunFreeRam()
     {
-        _btnRam.Enabled = false;
-        var b = SystemInfo.GetRam(); _status.Text = Loc.T("freeingRam"); Application.DoEvents();
-        DiskCleaner.Core.NativeMemory.FreeAll(); Thread.Sleep(600);
-        var a = SystemInfo.GetRam(); UpdateHeader(); _status.Text = Loc.T("ramDone"); _btnRam.Enabled = true;
-        double freed = Math.Round(a.freeGb - b.freeGb, 2); Logger.Log($"RAM freed: {freed} GB");
-        MessageBox.Show($"{Loc.T("ramDone")}\n\n{Loc.T("before")}: {b.freeGb} GB ({b.usedPct}% {Loc.T("used")})\n{Loc.T("after")}: {a.freeGb} GB ({a.usedPct}% {Loc.T("used")})\n{Loc.T("freed")}: {freed} GB", Loc.T("ramTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+        _btnRam.Enabled = false; UseWaitCursor = true;
+        try
+        {
+            var b = SystemInfo.GetRam(); _status.Text = Loc.T("freeingRam");
+            await Task.Run(DiskCleaner.Core.NativeMemory.FreeAll);
+            await Task.Delay(600);
+            var a = SystemInfo.GetRam(); UpdateHeader(); _status.Text = Loc.T("ramDone");
+            double freed = Math.Round(a.freeGb - b.freeGb, 2); Logger.Log($"RAM freed: {freed} GB");
+            MessageBox.Show($"{Loc.T("ramDone")}\n\n{Loc.T("before")}: {b.freeGb} GB ({b.usedPct}% {Loc.T("used")})\n{Loc.T("after")}: {a.freeGb} GB ({a.usedPct}% {Loc.T("used")})\n{Loc.T("freed")}: {freed} GB", Loc.T("ramTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        finally { _btnRam.Enabled = true; UseWaitCursor = false; }
     }
 
-    private void RunBoost()
+    private async Task RunBoost()
     {
-        if (!_boosted)
+        _btnBoost.Enabled = false; UseWaitCursor = true;
+        try
         {
-            _prevScheme = PowerPlan.GetActiveScheme();     // احفظ الخطة الحالية للرجوع
-            PowerPlan.HighPerformance();
-            DiskCleaner.Core.NativeMemory.FreeAll();
-            _boosted = true; _btnBoost.Text = Loc.T("restoreBoost");
-            _cpuPct = SystemInfo.GetCpuUsage(); UpdateHeader(); RefreshDashboard();
-            Logger.Log("Boost applied");
-            MessageBox.Show(Loc.T("boostDone"), Loc.T("boost"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (!_boosted)
+            {
+                await Task.Run(() =>
+                {
+                    _prevScheme = PowerPlan.GetActiveScheme();     // احفظ الخطة الحالية للرجوع
+                    PowerPlan.HighPerformance();
+                    DiskCleaner.Core.NativeMemory.FreeAll();
+                });
+                _boosted = true; _btnBoost.Text = Loc.T("restoreBoost");
+                UpdateHeader(); RefreshDashboard();
+                Logger.Log("Boost applied");
+                MessageBox.Show(Loc.T("boostDone"), Loc.T("boost"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            else
+            {
+                await Task.Run(() => { if (!string.IsNullOrEmpty(_prevScheme)) PowerPlan.RestoreScheme(_prevScheme); else PowerPlan.Balanced(); });
+                _boosted = false; _btnBoost.Text = Loc.T("boost");
+                Logger.Log("Boost reverted");
+                MessageBox.Show(Loc.T("boostRestored"), Loc.T("boost"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
         }
-        else
-        {
-            if (!string.IsNullOrEmpty(_prevScheme)) PowerPlan.RestoreScheme(_prevScheme); else PowerPlan.Balanced();
-            _boosted = false; _btnBoost.Text = Loc.T("boost");
-            Logger.Log("Boost reverted");
-            MessageBox.Show(Loc.T("boostRestored"), Loc.T("boost"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
+        finally { _btnBoost.Enabled = true; UseWaitCursor = false; }
     }
 
     private void Auto_Changed(object? sender, EventArgs e)
@@ -587,15 +790,31 @@ public partial class MainForm : Form
         SaveSettings();
     }
 
-    private static void CreateRestorePoint()
+    private enum RestorePointResult { Created, SkippedRecent, Failed }
+
+    /// <summary>
+    /// ينشئ نقطة استعادة ويرجّع النتيجة الحقيقية. ويندوز يتجاهل الطلب بصمت إذا اكو نقطة خلال آخر 24 ساعة،
+    /// فنكشف هالحالة (الكود 2) حتى ما نگول "انسوّت" وهي ما انسوّت.
+    /// </summary>
+    private static RestorePointResult CreateRestorePoint()
     {
         try
         {
-            var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -Command \"Enable-ComputerRestore -Drive 'C:\\'; Checkpoint-Computer -Description 'DiskCleaner' -RestorePointType 'MODIFY_SETTINGS'\"")
+            const string script =
+                "Enable-ComputerRestore -Drive \"$env:SystemDrive\\\"\n" +
+                "Checkpoint-Computer -Description 'DiskCleaner' -RestorePointType 'MODIFY_SETTINGS' -WarningVariable w -ErrorAction Stop\n" +
+                "if ($w) { exit 2 } else { exit 0 }";
+            // EncodedCommand: بدون مشاكل علامات التنصيص داخل سطر الأوامر
+            string b64 = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
+            var psi = new ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -EncodedCommand {b64}")
             { UseShellExecute = false, CreateNoWindow = true };
-            Process.Start(psi)?.WaitForExit(60000); Logger.Log("Restore point requested");
+            using var p = Process.Start(psi);
+            if (p == null) return RestorePointResult.Failed;
+            if (!p.WaitForExit(120000)) { try { p.Kill(); } catch { } Logger.Log("Restore point timed out"); return RestorePointResult.Failed; }
+            Logger.Log($"Restore point exit code {p.ExitCode}");
+            return p.ExitCode switch { 0 => RestorePointResult.Created, 2 => RestorePointResult.SkippedRecent, _ => RestorePointResult.Failed };
         }
-        catch (Exception ex) { Logger.Log($"Restore point failed: {ex.Message}"); }
+        catch (Exception ex) { Logger.Log($"Restore point failed: {ex.Message}"); return RestorePointResult.Failed; }
     }
 
     private async Task CheckUpdate(bool announce = true)
@@ -635,13 +854,16 @@ public partial class MainForm : Form
 
     private void ApplySettings()
     {
-        foreach (var c in _cats) _checks[c.Key].Checked = !_settings.Unchecked.Contains(c.Key);
+        bool wasLoading = _loadingSettings; _loadingSettings = true;
+        _catUnchecked = new HashSet<string>(_settings.Unchecked);
+        foreach (var c in _cats) _checks[c.Key].Checked = !_catUnchecked.Contains(c.Key);
+        _loadingSettings = wasLoading;
         _chkRestore.Checked = _settings.RestorePoint; _chkAuto.Checked = _settings.AutoRam;
     }
     private void SaveSettings()
     {
         _settings.Lang = Loc.Lang; _settings.AutoRam = _chkAuto.Checked; _settings.RestorePoint = _chkRestore.Checked;
-        _settings.Unchecked = _cats.Where(c => !_checks[c.Key].Checked).Select(c => c.Key).ToList();
+        _settings.Unchecked = _cats.Where(c => _catUnchecked.Contains(c.Key)).Select(c => c.Key).ToList();
         _settings.Save();
     }
 }

@@ -62,6 +62,24 @@ public static class SystemInfo
     public static IEnumerable<DriveInfo> FixedDrives() =>
         DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady);
 
+    /// <summary>اسم ويندوز وإصداره، مثل "Windows 11 Pro 24H2". (ProductName يگول Windows 10 حتى على 11)</summary>
+    public static string WindowsVersion()
+    {
+        try
+        {
+            using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+            string name = k?.GetValue("ProductName") as string ?? "Windows";
+            string disp = k?.GetValue("DisplayVersion") as string ?? "";
+            if (int.TryParse(k?.GetValue("CurrentBuild") as string, out int build) && build >= 22000)
+                name = name.Replace("Windows 10", "Windows 11");
+            return $"{name} {disp}".Trim();
+        }
+        catch { return "Windows"; }
+    }
+
+    /// <summary>مدة تشغيل الجهاز منذ آخر إقلاع.</summary>
+    public static TimeSpan Uptime() => TimeSpan.FromMilliseconds(Environment.TickCount64);
+
     /// <summary>اسم المعالج من الرجستري.</summary>
     public static string CpuName()
     {
