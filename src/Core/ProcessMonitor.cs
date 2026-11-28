@@ -38,11 +38,36 @@ public static class ProcessMonitor
         return list.OrderByDescending(x => x.Cpu).ThenByDescending(x => x.Memory).Take(count).ToList();
     }
 
+    // عمليات النظام الحرجة: إنهاؤها/تعليقها/تغيير أولويتها يطيّح ويندوز أو يجمّده
+    private static readonly HashSet<string> Critical = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "System", "Idle", "Registry", "smss", "csrss", "wininit", "winlogon", "services",
+        "lsass", "LsaIso", "svchost", "dwm", "fontdrvhost", "MemCompression"
+    };
+
+    // تعليقها يجمّد سطح المكتب (ما يطيّح النظام، بس المستخدم ما يگدر يرجّعه بسهولة)
+    private static readonly HashSet<string> ShellProcs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "explorer", "ShellExperienceHost", "StartMenuExperienceHost"
+    };
+
+    /// <summary>
+    /// عملية محمية: عمليات النظام الحرجة، PID 0..4، والبرنامج نفسه.
+    /// للتعليق (<paramref name="forSuspend"/>) نحمي واجهة ويندوز (explorer...) هم.
+    /// </summary>
+    public static bool IsProtected(int pid, string name, bool forSuspend = false)
+    {
+        if (pid <= 4 || pid == Environment.ProcessId) return true;
+        if (Critical.Contains(name)) return true;
+        return forSuspend && ShellProcs.Contains(name);
+    }
+
     public static bool SetPriority(int pid, ProcessPriorityClass cls)
     {
         try
         {
             using var p = Process.GetProcessById(pid);
+            if (IsProtected(pid, p.ProcessName)) { Logger.Log($"SetPriority blocked (protected): {p.ProcessName} ({pid})"); return false; }
             p.PriorityClass = cls;
             Logger.Log($"Priority {p.ProcessName} ({pid}) = {cls}");
             return true;
@@ -59,6 +84,8 @@ public static class ProcessMonitor
         try
         {
             using var p = Process.GetProcessById(pid);
+            // الاستئناف دائماً مسموح؛ التعليق ممنوع للعمليات المحمية (ومنها البرنامج نفسه)
+            if (suspend && IsProtected(pid, p.ProcessName, forSuspend: true)) { Logger.Log($"Suspend blocked (protected): {p.ProcessName} ({pid})"); return false; }
             if (suspend) NtSuspendProcess(p.Handle); else NtResumeProcess(p.Handle);
             Logger.Log($"{(suspend ? "Suspended" : "Resumed")} {p.ProcessName} ({pid})");
             return true;
@@ -71,7 +98,9 @@ public static class ProcessMonitor
         try
         {
             using var p = Process.GetProcessById(pid);
-            p.Kill(true);
+            if (IsProtected(pid, p.ProcessName)) { Logger.Log($"Kill blocked (protected): {p.ProcessName} ({pid})"); return false; }
+            // العملية وحدها بدون شجرتها: إنهاء explorer كان يسكّر كل البرامج اللي انفتحت منه
+            p.Kill(entireProcessTree: false);
             Logger.Log($"Killed process {p.ProcessName} ({pid})");
             return true;
         }

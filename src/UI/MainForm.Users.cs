@@ -105,8 +105,7 @@ public partial class MainForm
     private void RenameUser()
     {
         var u = SelUser(); if (u == null) return;
-        if (string.Equals(u, Environment.UserName, StringComparison.OrdinalIgnoreCase))
-        { MessageBox.Show(Loc.T("cantRenameSelf"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        if (Blocked(UserAction.Rename, u)) return;
         var newName = InputDialog.Show(this, Loc.T("renameUser"), Loc.T("promptNewName"), initial: u);
         if (string.IsNullOrWhiteSpace(newName) || string.Equals(newName.Trim(), u, StringComparison.Ordinal)) return;
         try { UserManager.RenameUser(u, newName.Trim()); RefreshUsers(); } catch (Exception ex) { ShowErr(ex); }
@@ -115,6 +114,7 @@ public partial class MainForm
     private void DeleteUser()
     {
         var u = SelUser(); if (u == null) return;
+        if (Blocked(UserAction.Delete, u)) return;
         if (MessageBox.Show($"{Loc.T("confirmDelUser")}\n\n{u}", Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         try { UserManager.DeleteUser(u); RefreshUsers(); } catch (Exception ex) { ShowErr(ex); }
     }
@@ -131,18 +131,29 @@ public partial class MainForm
     private void SetUserEnabled(bool enabled)
     {
         var u = SelUser(); if (u == null) return;
+        if (!enabled && Blocked(UserAction.Disable, u)) return;
         try { UserManager.SetEnabled(u, enabled); RefreshUsers(); } catch (Exception ex) { ShowErr(ex); }
     }
 
     private void ChangeMembership(bool add)
     {
         var u = SelUser(); if (u == null || _cmbGroups.SelectedItem is not string g) return;
+        if (!add && Blocked(UserAction.RemoveFromGroup, u, g)) return;
         try
         {
             if (add) UserManager.AddToGroup(u, g); else UserManager.RemoveFromGroup(u, g);
             RefreshMembers();
         }
         catch (Exception ex) { ShowErr(ex); }
+    }
+
+    /// <summary>يعرض سبب المنع (حسابك الحالي أو آخر مدير) ويرجّع true إذا العملية ممنوعة.</summary>
+    private bool Blocked(UserAction action, string user, string? group = null)
+    {
+        var reason = UserManager.BlockReason(action, user, group);
+        if (reason == null) return false;
+        MessageBox.Show($"{Loc.T(reason)}\n\n{user}", Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        return true;
     }
 
     private void ShowErr(Exception ex)
