@@ -25,7 +25,7 @@ public partial class MainForm : Form
     // أقسام (لوحات)
     private Panel _tpDashboard = null!, _tpClean = null!, _tpLarge = null!, _tpDup = null!, _tpUninstall = null!,
                  _tpStartup = null!, _tpProc = null!, _tpSched = null!, _tpHistory = null!, _tpUsers = null!,
-                 _tpServices = null!, _tpTasks = null!;
+                 _tpServices = null!, _tpTasks = null!, _tpForce = null!;
 
     // عناصر تبويب التنظيف
     private Panel _ramBar = null!, _cpuBar = null!, _catPanel = null!, _chart = null!;
@@ -116,11 +116,13 @@ public partial class MainForm : Form
         _tpDashboard = NewSection(); _tpClean = NewSection(); _tpLarge = NewSection(); _tpDup = NewSection();
         _tpUninstall = NewSection(); _tpStartup = NewSection(); _tpProc = NewSection(); _tpUsers = NewSection();
         _tpServices = NewSection(); _tpTasks = NewSection(); _tpSched = NewSection(); _tpHistory = NewSection();
+        _tpForce = NewSection();
 
         BuildDashboard(_tpDashboard);
         BuildCleanTab(_tpClean);
         BuildLargeTab(_tpLarge);
         BuildDuplicatesTab(_tpDup);
+        BuildForceDeleteTab(_tpForce);
         BuildUninstallTab(_tpUninstall);
         BuildStartupTab(_tpStartup);
         BuildProcessTab(_tpProc);
@@ -135,6 +137,7 @@ public partial class MainForm : Form
         AddNav("tabClean",     _tpClean);
         AddNav("tabLarge",     _tpLarge);
         AddNav("tabDup",       _tpDup);
+        AddNav("tabForce",     _tpForce);
         AddNav("tabUninstall", _tpUninstall);
         AddNav("tabStartup",   _tpStartup);
         AddNav("tabProc",      _tpProc);
@@ -200,7 +203,8 @@ public partial class MainForm : Form
     private void AddNav(string key, Panel panel)
     {
         int idx = _sections.Count;
-        var b = new Button { Size = new(180, 36), Location = new(0, idx * 38), FlatStyle = FlatStyle.Flat,
+        // 13 عنصر × 35 = 455 بكسل: تبقى فوق زر اللغة (y = 470) بأصغر حجم للنافذة
+        var b = new Button { Size = new(180, 33), Location = new(0, idx * 35), FlatStyle = FlatStyle.Flat,
             BackColor = Theme.Panel, ForeColor = Theme.Muted, Font = Theme.Main, Cursor = Cursors.Hand,
             TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(18, 0, 0, 0) };
         b.FlatAppearance.BorderSize = 0;
@@ -493,7 +497,7 @@ public partial class MainForm : Form
         foreach (var c in _cats) _checks[c.Key].Text = c.Name(Loc.Lang);
         _total.Text = _analyzed ? $"{Loc.T("totalClean")}: {Theme.FormatSize(_lastTotal)}" : Loc.T("pressAnalyze");
 
-        ApplyTabsLanguage(); ApplyUninstallLanguage(); ApplyUsersLanguage(); ApplySystemLanguage();
+        ApplyTabsLanguage(); ApplyUninstallLanguage(); ApplyUsersLanguage(); ApplySystemLanguage(); ApplyForceLanguage();
         UpdateHeader();
         ResumeLayout(); Refresh();
     }
