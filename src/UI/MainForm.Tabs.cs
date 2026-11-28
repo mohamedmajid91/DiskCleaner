@@ -12,6 +12,7 @@ public partial class MainForm
     private Label _lblLarge = null!;
     private ListView _lvLarge = null!;
     private ColumnHeader _lgName = null!, _lgSize = null!, _lgPath = null!;
+    private CancellationTokenSource? _largeCts;
 
     // ---- المكرّرات ----
     private ComboBox _cmbDup = null!;
@@ -19,6 +20,7 @@ public partial class MainForm
     private Label _lblDup = null!;
     private ListView _lvDup = null!;
     private ColumnHeader _dName = null!, _dSize = null!, _dCopies = null!, _dPath = null!;
+    private CancellationTokenSource? _dupCts;
 
     // ---- بدء التشغيل ----
     private Button _btnRefStartup = null!, _btnEnStartup = null!, _btnDisStartup = null!;
@@ -28,7 +30,7 @@ public partial class MainForm
     // ---- العمليات ----
     private Button _btnRefProc = null!, _btnKill = null!, _btnSuspend = null!, _btnResume = null!, _btnPrioNormal = null!, _btnPrioBelow = null!, _btnPrioIdle = null!;
     private Button _btnPwrHigh = null!, _btnPwrBal = null!;
-    private Label _lblPower = null!;
+    private Label _lblPower = null!, _lblPowerNow = null!;
     private TextBox _procSearch = null!;
     private List<ProcInfo> _procList = new();
     private ListView _lvProc = null!;
@@ -44,9 +46,11 @@ public partial class MainForm
     private ListView _lvHist = null!;
     private ColumnHeader _hDate = null!, _hFreed = null!, _hCats = null!;
 
-    private CancellationTokenSource? _scanCts;
-
     private static readonly AnchorStyles Fill = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+    private static readonly AnchorStyles TopRight = AnchorStyles.Top | AnchorStyles.Right;
+
+    /// <summary>عرض كل القوائم: من x = 4 لحد 728 (عرض منطقة المحتوى). قبل كانت بعضها 576 وتترك فراغ يمين.</summary>
+    private const int ListW = 724;
 
     private static void StyleList(ListView lv) { lv.View = View.Details; lv.FullRowSelect = true; lv.BackColor = Theme.Panel; lv.ForeColor = Theme.TextCol; lv.Anchor = Fill; }
 
@@ -57,90 +61,139 @@ public partial class MainForm
         if (c.Items.Count > 0) c.SelectedIndex = 0;
     }
 
+    private static ComboBox MakeDriveCombo()
+    {
+        var c = new ComboBox { Location = new(4, 12), Size = new(90, 26), DropDownStyle = ComboBoxStyle.DropDownList,
+            BackColor = Theme.Panel, ForeColor = Theme.TextCol, FlatStyle = FlatStyle.Standard };
+        Theme.DarkControl(c, "DarkMode_CFD");
+        return c;
+    }
+
+    /// <summary>قائمة ملفات: كليك يمين (فتح المكان / نسخ المسار) ودبل كليك يفتح المكان.</summary>
+    private void AttachFileMenu(ListView lv, int pathCol)
+    {
+        var open = new ToolStripMenuItem();
+        var copy = new ToolStripMenuItem();
+        open.Click += (_, _) => { if (lv.SelectedItems.Count > 0) OpenLocation(lv.SelectedItems[0].SubItems[pathCol].Text); };
+        copy.Click += (_, _) =>
+        {
+            var paths = lv.SelectedItems.Cast<ListViewItem>().Select(i => i.SubItems[pathCol].Text).ToList();
+            if (paths.Count > 0) try { Clipboard.SetText(string.Join(Environment.NewLine, paths)); } catch { }
+        };
+        var menu = new ContextMenuStrip();
+        menu.Items.AddRange(new ToolStripItem[] { open, copy });
+        menu.Opening += (_, e) => { open.Text = Loc.T("openLocation"); copy.Text = Loc.T("copyPath"); e.Cancel = lv.SelectedItems.Count == 0; };
+        lv.ContextMenuStrip = menu;
+        lv.DoubleClick += (_, _) => { if (lv.SelectedItems.Count > 0) OpenLocation(lv.SelectedItems[0].SubItems[pathCol].Text); };
+    }
+
+    private static void OpenLocation(string path)
+    {
+        try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true }); }
+        catch (Exception ex) { Logger.Log($"Open location failed: {ex.Message}"); }
+    }
+
     // ============================ الملفات الكبيرة ============================
     private void BuildLargeTab(Panel tp)
     {
-        _cmbLarge = new ComboBox { Location = new(12, 12), Size = new(90, 26), DropDownStyle = ComboBoxStyle.DropDownList,
-            BackColor = Theme.Panel, ForeColor = Theme.TextCol, FlatStyle = FlatStyle.Flat };
+        _cmbLarge = MakeDriveCombo();
         FillDrives(_cmbLarge);
-        _btnScanLarge = MakeBtn(112, 8, 110, Theme.Accent, Theme.AccentH); _btnScanLarge.Size = new(110, 30);
-        _btnDelLarge  = MakeBtn(230, 8, 150, Theme.Gray, Theme.GrayH);    _btnDelLarge.Size = new(150, 30);
-        _lblLarge = new Label { ForeColor = Theme.Muted, Location = new(390, 14), Size = new(200, 20) };
-        _lvLarge = MakeList(12, 46, 576, 448); StyleList(_lvLarge);
-        _lgName = _lvLarge.Columns.Add("Name", 200); _lgSize = _lvLarge.Columns.Add("Size", 90); _lgPath = _lvLarge.Columns.Add("Path", 280);
-        _btnScanLarge.Click += (_, _) => ScanLarge();
+        _btnScanLarge = MakeBtn(102, 8, 110, Theme.Accent, Theme.AccentH); _btnScanLarge.Size = new(110, 30);
+        _btnDelLarge  = MakeBtn(220, 8, 150, Theme.Gray, Theme.GrayH);    _btnDelLarge.Size = new(150, 30);
+        _lblLarge = new Label { ForeColor = Theme.Muted, Location = new(380, 14), Size = new(348, 20), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+        _lvLarge = MakeList(4, 46, ListW, 556); StyleList(_lvLarge);
+        _lgName = _lvLarge.Columns.Add("Name", 220); _lgSize = _lvLarge.Columns.Add("Size", 100); _lgPath = _lvLarge.Columns.Add("Path", 380);
+        Theme.EnableSorting(_lvLarge);
+        AttachFileMenu(_lvLarge, 2);
+        _btnScanLarge.Click += async (_, _) => await ScanLarge();
         _btnDelLarge.Click  += (_, _) => DeleteFromList(_lvLarge, 2);
         tp.Controls.AddRange(new Control[] { _cmbLarge, _btnScanLarge, _btnDelLarge, _lblLarge, _lvLarge });
     }
 
-    private void ScanLarge()
+    private async Task ScanLarge()
     {
+        if (_largeCts != null) { _largeCts.Cancel(); return; }   // الزر صار "إيقاف"
         if (_cmbLarge.SelectedItem is not string drive) return;
-        _lvLarge.Items.Clear(); _lblLarge.Text = Loc.T("scanning"); _btnScanLarge.Enabled = false;
-        _scanCts = new CancellationTokenSource(); var ct = _scanCts.Token;
-        Task.Run(() => { try { return LargeFilesFinder.Find(drive, 100, ct); } catch { return null; } })
-            .ContinueWith(t =>
-            {
-                var res = t.Result;
-                BeginInvoke((MethodInvoker)(() =>
-                {
-                    _btnScanLarge.Enabled = true;
-                    if (res == null) { _lblLarge.Text = Loc.T("scanDone"); return; }
-                    foreach (var f in res)
-                    {
-                        var it = new ListViewItem(Path.GetFileName(f.Path));
-                        it.SubItems.Add(Theme.FormatSize(f.Size)); it.SubItems.Add(f.Path);
-                        _lvLarge.Items.Add(it);
-                    }
-                    _lblLarge.Text = res.Count == 0 ? Loc.T("noItems") : Loc.T("scanDone");
-                }));
-            });
+
+        _lvLarge.Items.Clear(); _lblLarge.Text = Loc.T("scanning");
+        var cts = _largeCts = new CancellationTokenSource();
+        _btnScanLarge.Text = Loc.T("stop"); _btnDelLarge.Enabled = _cmbLarge.Enabled = false;
+        var prog = new Progress<long>(n => { if (_largeCts == cts) _lblLarge.Text = string.Format(Loc.T("scannedFiles"), n.ToString("N0")); });
+
+        List<FileEntry>? res = null; bool stopped = false;
+        try { res = await Task.Run(() => LargeFilesFinder.Find(drive, 200, cts.Token, prog), cts.Token); }
+        catch (OperationCanceledException) { stopped = true; }
+        catch (Exception ex) { Logger.Log($"Large files scan failed: {ex}"); }
+        finally { _largeCts = null; cts.Dispose(); _btnScanLarge.Text = Loc.T("scan"); _btnDelLarge.Enabled = _cmbLarge.Enabled = true; }
+
+        if (stopped) { _lblLarge.Text = Loc.T("scanStopped"); return; }
+        if (res == null) { _lblLarge.Text = Loc.T("scanFailed"); return; }
+        _lvLarge.BeginUpdate();
+        foreach (var f in res)
+        {
+            var it = new ListViewItem(Path.GetFileName(f.Path));
+            it.AddSorted(Theme.FormatSize(f.Size), f.Size); it.SubItems.Add(f.Path);
+            _lvLarge.Items.Add(it);
+        }
+        _lvLarge.EndUpdate();
+        _lblLarge.Text = res.Count == 0 ? Loc.T("noItems") : Loc.T("scanDone");
     }
 
     // ============================ المكرّرات ============================
     private void BuildDuplicatesTab(Panel tp)
     {
-        _cmbDup = new ComboBox { Location = new(12, 12), Size = new(90, 26), DropDownStyle = ComboBoxStyle.DropDownList,
-            BackColor = Theme.Panel, ForeColor = Theme.TextCol, FlatStyle = FlatStyle.Flat };
+        _cmbDup = MakeDriveCombo();
         FillDrives(_cmbDup);
-        _btnScanDup = MakeBtn(112, 8, 110, Theme.Accent, Theme.AccentH); _btnScanDup.Size = new(110, 30);
-        _btnDelDup  = MakeBtn(230, 8, 150, Theme.Gray, Theme.GrayH);    _btnDelDup.Size = new(150, 30);
-        _lblDup = new Label { ForeColor = Theme.Muted, Location = new(390, 14), Size = new(200, 20) };
-        _lvDup = MakeList(12, 46, 576, 448); StyleList(_lvDup);
-        _dName = _lvDup.Columns.Add("Name", 200); _dSize = _lvDup.Columns.Add("Size", 80); _dCopies = _lvDup.Columns.Add("Copies", 60); _dPath = _lvDup.Columns.Add("Path", 230);
-        _btnScanDup.Click += (_, _) => ScanDup();
+        _btnScanDup = MakeBtn(102, 8, 110, Theme.Accent, Theme.AccentH); _btnScanDup.Size = new(110, 30);
+        _btnDelDup  = MakeBtn(220, 8, 150, Theme.Gray, Theme.GrayH);    _btnDelDup.Size = new(150, 30);
+        _lblDup = new Label { ForeColor = Theme.Muted, Location = new(380, 14), Size = new(348, 20), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+        _lvDup = MakeList(4, 46, ListW, 556); StyleList(_lvDup);
+        _dName = _lvDup.Columns.Add("Name", 220); _dSize = _lvDup.Columns.Add("Size", 90); _dCopies = _lvDup.Columns.Add("Copies", 70); _dPath = _lvDup.Columns.Add("Path", 320);
+        AttachFileMenu(_lvDup, 3);   // بدون ترتيب: القائمة مرتّبة كمجموعات
+        _btnScanDup.Click += async (_, _) => await ScanDup();
         _btnDelDup.Click  += (_, _) => DeleteFromList(_lvDup, 3);
         tp.Controls.AddRange(new Control[] { _cmbDup, _btnScanDup, _btnDelDup, _lblDup, _lvDup });
     }
 
-    private void ScanDup()
+    private async Task ScanDup()
     {
+        if (_dupCts != null) { _dupCts.Cancel(); return; }
         if (_cmbDup.SelectedItem is not string drive) return;
-        _lvDup.Items.Clear(); _lblDup.Text = Loc.T("scanning"); _btnScanDup.Enabled = false;
-        _scanCts = new CancellationTokenSource(); var ct = _scanCts.Token;
-        Task.Run(() => { try { return DuplicateFinder.Find(drive, 1_048_576, ct); } catch { return null; } })
-            .ContinueWith(t =>
+
+        _lvDup.Items.Clear(); _lblDup.Text = Loc.T("scanning");
+        var cts = _dupCts = new CancellationTokenSource();
+        _btnScanDup.Text = Loc.T("stop"); _btnDelDup.Enabled = _cmbDup.Enabled = false;
+        var prog = new Progress<(DupStage stage, long count)>(p =>
+        {
+            if (_dupCts != cts) return;
+            _lblDup.Text = string.Format(Loc.T(p.stage == DupStage.Listing ? "scannedFiles" : "comparedFiles"), p.count.ToString("N0"));
+        });
+
+        List<DuplicateGroup>? res = null; bool stopped = false;
+        try { res = await Task.Run(() => DuplicateFinder.Find(drive, 1_048_576, cts.Token, prog), cts.Token); }
+        catch (OperationCanceledException) { stopped = true; }
+        catch (Exception ex) { Logger.Log($"Duplicate scan failed: {ex}"); }
+        finally { _dupCts = null; cts.Dispose(); _btnScanDup.Text = Loc.T("scan"); _btnDelDup.Enabled = _cmbDup.Enabled = true; }
+
+        if (stopped) { _lblDup.Text = Loc.T("scanStopped"); return; }
+        if (res == null) { _lblDup.Text = Loc.T("scanFailed"); return; }
+        _lvDup.BeginUpdate();
+        int groupId = 0;
+        foreach (var g in res)
+        {
+            groupId++;
+            foreach (var f in g.Files)
             {
-                var res = t.Result;
-                BeginInvoke((MethodInvoker)(() =>
-                {
-                    _btnScanDup.Enabled = true;
-                    if (res == null) { _lblDup.Text = Loc.T("scanDone"); return; }
-                    int groupId = 0;
-                    foreach (var g in res)
-                    {
-                        groupId++;
-                        foreach (var f in g.Files)
-                        {
-                            // Tag = رقم المجموعة: حتى الحذف يبقي نسخة وحدة على الأقل من كل مجموعة
-                            var it = new ListViewItem(Path.GetFileName(f)) { Tag = groupId };
-                            it.SubItems.Add(Theme.FormatSize(g.Size)); it.SubItems.Add(g.Files.Count.ToString()); it.SubItems.Add(f);
-                            _lvDup.Items.Add(it);
-                        }
-                    }
-                    _lblDup.Text = res.Count == 0 ? Loc.T("noItems") : Loc.T("scanDone");
-                }));
-            });
+                // Tag = رقم المجموعة: حتى الحذف يبقي نسخة وحدة على الأقل من كل مجموعة
+                var it = new ListViewItem(Path.GetFileName(f)) { Tag = groupId };
+                it.SubItems.Add(Theme.FormatSize(g.Size)); it.SubItems.Add(g.Files.Count.ToString()); it.SubItems.Add(f);
+                if (groupId % 2 == 0) it.BackColor = Color.FromArgb(50, 53, 58);   // تمييز المجموعات بالتناوب
+                _lvDup.Items.Add(it);
+            }
+        }
+        _lvDup.EndUpdate();
+        long wasted = res.Sum(g => g.Wasted);
+        _lblDup.Text = res.Count == 0 ? Loc.T("noItems") : string.Format(Loc.T("dupSummary"), res.Count, Theme.FormatSize(wasted));
     }
 
     // حذف الملفات المحددة (عمود المسار = pathCol)
@@ -171,22 +224,26 @@ public partial class MainForm
             return;
         }
         if (MessageBox.Show(Loc.T("confirmDelete") + notes, Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        int failed = 0;
         foreach (ListViewItem it in selected)
         {
             try { File.SetAttributes(it.SubItems[pathCol].Text, FileAttributes.Normal); File.Delete(it.SubItems[pathCol].Text); it.Remove(); }
-            catch (Exception ex) { Logger.Log($"Delete {it.SubItems[pathCol].Text} failed: {ex.Message}"); }
+            catch (Exception ex) { failed++; Logger.Log($"Delete {it.SubItems[pathCol].Text} failed: {ex.Message}"); }
         }
         UpdateHeader();
+        if (failed > 0)
+            MessageBox.Show(string.Format(Loc.T("deleteSomeFailed"), failed), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     // ============================ بدء التشغيل ============================
     private void BuildStartupTab(Panel tp)
     {
-        _btnRefStartup = MakeBtn(12, 8, 110, Theme.Accent, Theme.AccentH); _btnRefStartup.Size = new(110, 30);
-        _btnEnStartup  = MakeBtn(130, 8, 110, Theme.Gray, Theme.GrayH);    _btnEnStartup.Size = new(110, 30);
-        _btnDisStartup = MakeBtn(248, 8, 110, Theme.Gray, Theme.GrayH);    _btnDisStartup.Size = new(110, 30);
-        _lvStartup = MakeList(12, 46, 576, 448); StyleList(_lvStartup);
-        _sName = _lvStartup.Columns.Add("Name", 160); _sStatus = _lvStartup.Columns.Add("Status", 90); _sScope = _lvStartup.Columns.Add("Scope", 70); _sCmd = _lvStartup.Columns.Add("Command", 250);
+        _btnRefStartup = MakeBtn(4, 8, 110, Theme.Accent, Theme.AccentH);   _btnRefStartup.Size = new(110, 30);
+        _btnEnStartup  = MakeBtn(122, 8, 110, Theme.Gray, Theme.GrayH);     _btnEnStartup.Size = new(110, 30);
+        _btnDisStartup = MakeBtn(240, 8, 110, Theme.Gray, Theme.GrayH);     _btnDisStartup.Size = new(110, 30);
+        _lvStartup = MakeList(4, 46, ListW, 556); StyleList(_lvStartup);
+        _sName = _lvStartup.Columns.Add("Name", 180); _sStatus = _lvStartup.Columns.Add("Status", 130); _sScope = _lvStartup.Columns.Add("Scope", 70); _sCmd = _lvStartup.Columns.Add("Command", 320);
+        Theme.EnableSorting(_lvStartup);
         _btnRefStartup.Click += (_, _) => RefreshStartup();
         _btnEnStartup.Click  += (_, _) => ToggleStartup(true);
         _btnDisStartup.Click += (_, _) => ToggleStartup(false);
@@ -195,6 +252,7 @@ public partial class MainForm
 
     private void RefreshStartup()
     {
+        _lvStartup.BeginUpdate();
         _lvStartup.Items.Clear();
         foreach (var s in StartupManager.List())
         {
@@ -206,6 +264,7 @@ public partial class MainForm
             it.ForeColor = s.Suspicious ? Color.FromArgb(230, 130, 90) : (s.Enabled ? Theme.TextCol : Theme.Muted);
             _lvStartup.Items.Add(it);
         }
+        _lvStartup.EndUpdate();
     }
 
     private void ToggleStartup(bool enable)
@@ -228,30 +287,40 @@ public partial class MainForm
         _btnPrioBelow  = MakeBtn(120, 38, 100, Theme.Gray, Theme.GrayH); _btnPrioBelow.Size = new(100, 28);
         _btnPrioIdle   = MakeBtn(226, 38, 96, Theme.Gray, Theme.GrayH);  _btnPrioIdle.Size = new(96, 28);
         _procSearch = new TextBox { Location = new(500, 38), Size = new(228, 26), BackColor = Theme.Panel, ForeColor = Theme.TextCol,
-            BorderStyle = BorderStyle.FixedSingle, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+            BorderStyle = BorderStyle.FixedSingle, Anchor = TopRight };
         _procSearch.TextChanged += (_, _) => PopulateProc(_procSearch.Text);
-        // الصف الثالث: خطة الطاقة
+        // الصف الثالث: خطة الطاقة + الخطة الحالية
         _lblPower  = new Label { ForeColor = Theme.Muted, Location = new(4, 72), Size = new(60, 24), TextAlign = ContentAlignment.MiddleLeft };
         _btnPwrHigh = MakeBtn(68, 70, 140, Theme.Purple, Theme.PurpleH); _btnPwrHigh.Size = new(140, 26);
         _btnPwrBal  = MakeBtn(214, 70, 120, Theme.Gray, Theme.GrayH);    _btnPwrBal.Size = new(120, 26);
+        _lblPowerNow = new Label { ForeColor = Theme.Muted, Location = new(342, 72), Size = new(386, 24), TextAlign = ContentAlignment.MiddleLeft,
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
 
         _btnSuspend.Click += (_, _) => SuspendProc(true);
         _btnResume.Click  += (_, _) => SuspendProc(false);
 
-        _lvProc = MakeList(4, 104, 724, 496); StyleList(_lvProc);
-        _pName = _lvProc.Columns.Add("Name", 250); _pPid = _lvProc.Columns.Add("PID", 70);
-        _pCpu = _lvProc.Columns.Add("CPU", 70); _pMem = _lvProc.Columns.Add("Memory", 110);
+        _lvProc = MakeList(4, 104, ListW, 498); StyleList(_lvProc);
+        _pName = _lvProc.Columns.Add("Name", 280); _pPid = _lvProc.Columns.Add("PID", 80);
+        _pCpu = _lvProc.Columns.Add("CPU", 90); _pMem = _lvProc.Columns.Add("Memory", 120);
+        Theme.EnableSorting(_lvProc);
 
         _btnRefProc.Click    += (_, _) => RefreshProc();
         _btnKill.Click       += (_, _) => KillProc();
         _btnPrioNormal.Click += (_, _) => SetProcPriority(ProcessPriorityClass.Normal);
         _btnPrioBelow.Click  += (_, _) => SetProcPriority(ProcessPriorityClass.BelowNormal);
         _btnPrioIdle.Click   += (_, _) => SetProcPriority(ProcessPriorityClass.Idle);
-        _btnPwrHigh.Click    += (_, _) => { PowerPlan.HighPerformance(); _lblStatusFlash(_lblPower); };
-        _btnPwrBal.Click     += (_, _) => { PowerPlan.Balanced(); _lblStatusFlash(_lblPower); };
+        _btnPwrHigh.Click    += async (_, _) => { await Task.Run(PowerPlan.HighPerformance); RefreshPowerName(); };
+        _btnPwrBal.Click     += async (_, _) => { await Task.Run(PowerPlan.Balanced); RefreshPowerName(); };
 
         tp.Controls.AddRange(new Control[] { _btnRefProc, _btnKill, _btnSuspend, _btnResume, _btnPrioNormal, _btnPrioBelow, _btnPrioIdle,
-            _lblPower, _btnPwrHigh, _btnPwrBal, _procSearch, _lvProc });
+            _lblPower, _btnPwrHigh, _btnPwrBal, _lblPowerNow, _procSearch, _lvProc });
+    }
+
+    /// <summary>يعرض خطة الطاقة الفعّالة حالياً (قبل ما كان أي تأكيد إنها تغيّرت).</summary>
+    private async void RefreshPowerName()
+    {
+        string? name = await Task.Run(PowerPlan.GetActiveSchemeName);
+        _lblPowerNow.Text = name == null ? "" : $"{Loc.T("powerNow")} {name}";
     }
 
     private void SuspendProc(bool suspend)
@@ -266,20 +335,17 @@ public partial class MainForm
     private static void ShowProcProtected(string name) =>
         MessageBox.Show(string.Format(Loc.T("procProtected"), name), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
-    private static void _lblStatusFlash(Label l) { l.ForeColor = Theme.AccentH; }
-
-    private void RefreshProc()
+    private async void RefreshProc()
     {
         _btnRefProc.Enabled = false;
-        Task.Run(() => ProcessMonitor.Top(60)).ContinueWith(t =>
-        {
-            var list = t.Result;
-            BeginInvoke((MethodInvoker)(() => { _procList = list; PopulateProc(_procSearch.Text); _btnRefProc.Enabled = true; }));
-        });
+        try { _procList = await Task.Run(() => ProcessMonitor.Top(80)); PopulateProc(_procSearch.Text); }
+        catch (Exception ex) { Logger.Log($"Process list failed: {ex.Message}"); }
+        finally { _btnRefProc.Enabled = true; }
     }
 
     private void PopulateProc(string? filter)
     {
+        _lvProc.BeginUpdate();
         _lvProc.Items.Clear();
         string f = (filter ?? "").Trim();
         foreach (var p in _procList)
@@ -287,11 +353,12 @@ public partial class MainForm
             if (f.Length > 0 && !p.Name.Contains(f, StringComparison.OrdinalIgnoreCase)) continue;
             var it = new ListViewItem(p.Name);
             it.SubItems.Add(p.Pid.ToString());
-            it.SubItems.Add($"{p.Cpu}%");
-            it.SubItems.Add(Theme.FormatSize(p.Memory));
+            it.AddSorted($"{p.Cpu}%", p.Cpu);
+            it.AddSorted(Theme.FormatSize(p.Memory), p.Memory);
             if (p.Cpu >= 25) it.ForeColor = Color.FromArgb(235, 150, 60);
             _lvProc.Items.Add(it);
         }
+        _lvProc.EndUpdate();
     }
 
     private void SetProcPriority(ProcessPriorityClass cls)
@@ -315,7 +382,8 @@ public partial class MainForm
         }
         if (blocked.Count > 0) ShowProcProtected(string.Join(", ", blocked.Distinct()));
         if (targets.Count == 0) return;
-        if (MessageBox.Show(Loc.T("confirmKill"), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        string names = string.Join("\n", targets.Select(t => $"- {t.name} ({t.pid})"));
+        if (MessageBox.Show($"{Loc.T("confirmKill")}\n\n{names}", Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         foreach (var (pid, _) in targets) ProcessMonitor.Kill(pid);
         RefreshProc();
     }
@@ -323,12 +391,20 @@ public partial class MainForm
     // ============================ الجدولة ============================
     private void BuildScheduleTab(Panel tp)
     {
-        _lblSchedStatus = new Label { Font = Theme.Bold, ForeColor = Theme.AccentH, Location = new(16, 24), Size = new(560, 26) };
-        _lblSchedInfo = new Label { ForeColor = Theme.Muted, Location = new(16, 56), Size = new(560, 40) };
+        _lblSchedStatus = new Label { Font = Theme.Bold, ForeColor = Theme.AccentH, Location = new(16, 24), Size = new(700, 26) };
+        _lblSchedInfo = new Label { ForeColor = Theme.Muted, Location = new(16, 56), Size = new(700, 40) };
         _btnSchedOn  = MakeBtn(16, 110, 260, Theme.Accent, Theme.AccentH);
         _btnSchedOff = MakeBtn(288, 110, 260, Theme.Gray, Theme.GrayH);
-        _btnSchedOn.Click  += (_, _) => { Scheduler.Enable(App.ExePath); RefreshSched(); };
-        _btnSchedOff.Click += (_, _) => { Scheduler.Disable(); RefreshSched(); };
+        _btnSchedOn.Click  += (_, _) =>
+        {
+            if (!Scheduler.Enable(App.ExePath)) MessageBox.Show(Loc.T("schedFail"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            RefreshSched();
+        };
+        _btnSchedOff.Click += (_, _) =>
+        {
+            if (Scheduler.Exists() && !Scheduler.Disable()) MessageBox.Show(Loc.T("schedFail"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            RefreshSched();
+        };
         tp.Controls.AddRange(new Control[] { _lblSchedStatus, _lblSchedInfo, _btnSchedOn, _btnSchedOff });
     }
 
@@ -337,16 +413,24 @@ public partial class MainForm
         bool on = Scheduler.Exists();
         _lblSchedStatus.Text = on ? Loc.T("schedOn") : Loc.T("schedOff");
         _lblSchedStatus.ForeColor = on ? Theme.AccentH : Theme.Muted;
+        _btnSchedOn.Enabled = !on; _btnSchedOff.Enabled = on;
     }
 
     // ============================ السجل ============================
     private void BuildHistoryTab(Panel tp)
     {
-        _lblTotalFreed = new Label { Font = Theme.Bold, ForeColor = Theme.AccentH, Location = new(12, 12), Size = new(400, 26) };
-        _btnClearHist = MakeBtn(430, 8, 158, Theme.Gray, Theme.GrayH); _btnClearHist.Size = new(158, 30);
-        _lvHist = MakeList(12, 46, 576, 448); StyleList(_lvHist);
-        _hDate = _lvHist.Columns.Add("Date", 150); _hFreed = _lvHist.Columns.Add("Freed", 90); _hCats = _lvHist.Columns.Add("Items", 320);
-        _btnClearHist.Click += (_, _) => { try { if (File.Exists(App.HistoryFile)) File.Delete(App.HistoryFile); } catch { } RefreshHistory(); };
+        _lblTotalFreed = new Label { Font = Theme.Bold, ForeColor = Theme.AccentH, Location = new(4, 12), Size = new(500, 26) };
+        _btnClearHist = MakeBtn(570, 8, 158, Theme.Gray, Theme.GrayH); _btnClearHist.Size = new(158, 30); _btnClearHist.Anchor = TopRight;
+        _lvHist = MakeList(4, 46, ListW, 556); StyleList(_lvHist);
+        _hDate = _lvHist.Columns.Add("Date", 160); _hFreed = _lvHist.Columns.Add("Freed", 100); _hCats = _lvHist.Columns.Add("Items", 440);
+        Theme.EnableSorting(_lvHist);
+        _btnClearHist.Click += (_, _) =>
+        {
+            if (_lvHist.Items.Count == 0) return;
+            if (MessageBox.Show(Loc.T("confirmClearHist"), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            try { if (File.Exists(App.HistoryFile)) File.Delete(App.HistoryFile); } catch { }
+            _totalFreed = 0; RefreshHistory();
+        };
         tp.Controls.AddRange(new Control[] { _lblTotalFreed, _btnClearHist, _lvHist });
         RefreshHistory();
     }
@@ -354,23 +438,28 @@ public partial class MainForm
     private void RefreshHistory()
     {
         if (_lvHist == null) return;
+        _lvHist.BeginUpdate();
         _lvHist.Items.Clear();
+        double total = 0;
         foreach (var r in History.Load())
         {
-            var it = new ListViewItem(r.Date.ToString("yyyy-MM-dd HH:mm"));
-            it.SubItems.Add($"{r.FreedGb} GB"); it.SubItems.Add(r.Categories);
+            total += r.FreedGb;
+            var it = new ListViewItem(r.Date.ToString("yyyy-MM-dd HH:mm")) { Tag = r };
+            it.SubItems[0].Tag = r.Date;
+            it.AddSorted(Theme.Gb(r.FreedGb), r.FreedGb); it.SubItems.Add(r.Categories);
             _lvHist.Items.Add(it);
         }
-        _lblTotalFreed.Text = $"{Loc.T("totalFreed")}: {History.TotalFreedGb():N2} GB";
+        _lvHist.EndUpdate();
+        _lblTotalFreed.Text = $"{Loc.T("totalFreed")}: {Theme.Gb(total, "N2")}";
     }
 
     // ============================ اللغة للتبويبات ============================
     private void ApplyTabsLanguage()
     {
-        _btnScanLarge.Text = Loc.T("scan"); _btnDelLarge.Text = Loc.T("deleteSel");
+        _btnScanLarge.Text = Loc.T(_largeCts != null ? "stop" : "scan"); _btnDelLarge.Text = Loc.T("deleteSel");
         _lgName.Text = Loc.T("colName"); _lgSize.Text = Loc.T("colSize"); _lgPath.Text = Loc.T("colPath");
 
-        _btnScanDup.Text = Loc.T("scan"); _btnDelDup.Text = Loc.T("deleteSel");
+        _btnScanDup.Text = Loc.T(_dupCts != null ? "stop" : "scan"); _btnDelDup.Text = Loc.T("deleteSel");
         _dName.Text = Loc.T("colName"); _dSize.Text = Loc.T("colSize"); _dCopies.Text = Loc.T("colCount"); _dPath.Text = Loc.T("colPath");
 
         _btnRefStartup.Text = Loc.T("refresh"); _btnEnStartup.Text = Loc.T("enableItem"); _btnDisStartup.Text = Loc.T("disableItem");

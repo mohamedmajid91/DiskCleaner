@@ -16,27 +16,29 @@ public partial class MainForm
     private void BuildUsersTab(Panel tp)
     {
         // الصف الأول
-        _btnRefUsers   = MakeMini(12, 8, 90);  _btnNewUser = MakeMini(108, 8, 96);
-        _btnRenameUser = MakeMini(210, 8, 104); _btnDelUser = MakeMini(320, 8, 84);
+        _btnRefUsers   = MakeMini(4, 8, 90);  _btnNewUser = MakeMini(100, 8, 96);
+        _btnRenameUser = MakeMini(202, 8, 104); _btnDelUser = MakeMini(312, 8, 84);
         // الصف الثاني
-        _btnResetPwd = MakeMini(12, 40, 130); _btnEnUser = MakeMini(148, 40, 90); _btnDisUser = MakeMini(244, 40, 90);
+        _btnResetPwd = MakeMini(4, 40, 130); _btnEnUser = MakeMini(140, 40, 90); _btnDisUser = MakeMini(236, 40, 90);
 
-        _lvUsers = MakeList(12, 74, 576, 186);
+        _lvUsers = MakeList(4, 74, ListW, 236);
         _lvUsers.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-        _uName = _lvUsers.Columns.Add("Name", 120); _uFull = _lvUsers.Columns.Add("Full name", 130);
-        _uStatus = _lvUsers.Columns.Add("Status", 70); _uNever = _lvUsers.Columns.Add("Never expires", 90); _uDesc = _lvUsers.Columns.Add("Description", 160);
+        _uName = _lvUsers.Columns.Add("Name", 150); _uFull = _lvUsers.Columns.Add("Full name", 160);
+        _uStatus = _lvUsers.Columns.Add("Status", 90); _uNever = _lvUsers.Columns.Add("Never expires", 110); _uDesc = _lvUsers.Columns.Add("Description", 200);
+        Theme.EnableSorting(_lvUsers);
 
-        var lblG = new Label { Text = "", ForeColor = Theme.Muted, Location = new(12, 276), Size = new(50, 22) };
-        _cmbGroups = new ComboBox { Location = new(66, 273), Size = new(210, 26), DropDownStyle = ComboBoxStyle.DropDownList,
-            BackColor = Theme.Panel, ForeColor = Theme.TextCol, FlatStyle = FlatStyle.Flat };
+        var lblG = new Label { Text = "", ForeColor = Theme.Muted, Location = new(4, 326), Size = new(70, 22) };
+        _cmbGroups = new ComboBox { Location = new(78, 323), Size = new(240, 26), DropDownStyle = ComboBoxStyle.DropDownList,
+            BackColor = Theme.Panel, ForeColor = Theme.TextCol, FlatStyle = FlatStyle.Standard };
+        Theme.DarkControl(_cmbGroups, "DarkMode_CFD");
         _cmbGroups.SelectedIndexChanged += (_, _) => RefreshMembers();
-        _btnAddMember = MakeMini(288, 272, 150); _btnRemMember = MakeMini(444, 272, 144);
+        _btnAddMember = MakeMini(328, 322, 196); _btnRemMember = MakeMini(530, 322, 198);
 
-        _lvMembers = MakeList(12, 306, 576, 176);
+        _lvMembers = MakeList(4, 356, ListW, 246);
         _lvMembers.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-        _mName = _lvMembers.Columns.Add("Members", 560);
+        _mName = _lvMembers.Columns.Add("Members", 700);
 
-        _btnRefUsers.Click += (_, _) => RefreshUsers();
+        _btnRefUsers.Click += async (_, _) => await RefreshUsers();
         _btnNewUser.Click  += (_, _) => NewUser();
         _btnRenameUser.Click += (_, _) => RenameUser();
         _btnDelUser.Click  += (_, _) => DeleteUser();
@@ -58,12 +60,15 @@ public partial class MainForm
 
     private string? SelUser() => _lvUsers.SelectedItems.Count > 0 ? _lvUsers.SelectedItems[0].Text : null;
 
-    private void RefreshUsers()
+    /// <summary>قراءة المستخدمين والمجموعات بالخلفية (AccountManagement ممكن ياخذ ثواني).</summary>
+    private async Task RefreshUsers()
     {
+        _btnRefUsers.Enabled = false;
         try
         {
+            var (users, groups) = await Task.Run(() => (UserManager.ListUsers(), UserManager.ListGroups()));
             _lvUsers.Items.Clear();
-            foreach (var u in UserManager.ListUsers())
+            foreach (var u in users)
             {
                 var it = new ListViewItem(u.Name);
                 it.SubItems.Add(u.FullName);
@@ -73,11 +78,14 @@ public partial class MainForm
                 it.ForeColor = u.Enabled ? Theme.TextCol : Theme.Muted;
                 _lvUsers.Items.Add(it);
             }
+            string? prevGroup = _cmbGroups.SelectedItem as string;
             _cmbGroups.Items.Clear();
-            foreach (var g in UserManager.ListGroups()) _cmbGroups.Items.Add(g.Name);
-            if (_cmbGroups.Items.Count > 0 && _cmbGroups.SelectedIndex < 0) _cmbGroups.SelectedIndex = 0;
+            foreach (var g in groups) _cmbGroups.Items.Add(g.Name);
+            int keep = prevGroup == null ? -1 : _cmbGroups.Items.IndexOf(prevGroup);
+            if (_cmbGroups.Items.Count > 0) _cmbGroups.SelectedIndex = keep >= 0 ? keep : 0;
         }
         catch (Exception ex) { ShowErr(ex); }
+        finally { _btnRefUsers.Enabled = true; }
     }
 
     private void RefreshMembers()
@@ -97,7 +105,7 @@ public partial class MainForm
             if (pwd == null) return;
             var full = InputDialog.Show(this, Loc.T("newUser"), Loc.T("promptFullName")) ?? "";
             UserManager.CreateUser(name.Trim(), pwd, full, "");
-            RefreshUsers();
+            _ = RefreshUsers();
         }
         catch (Exception ex) { ShowErr(ex); }
     }
@@ -108,7 +116,7 @@ public partial class MainForm
         if (Blocked(UserAction.Rename, u)) return;
         var newName = InputDialog.Show(this, Loc.T("renameUser"), Loc.T("promptNewName"), initial: u);
         if (string.IsNullOrWhiteSpace(newName) || string.Equals(newName.Trim(), u, StringComparison.Ordinal)) return;
-        try { UserManager.RenameUser(u, newName.Trim()); RefreshUsers(); } catch (Exception ex) { ShowErr(ex); }
+        try { UserManager.RenameUser(u, newName.Trim()); _ = RefreshUsers(); } catch (Exception ex) { ShowErr(ex); }
     }
 
     private void DeleteUser()
@@ -116,7 +124,7 @@ public partial class MainForm
         var u = SelUser(); if (u == null) return;
         if (Blocked(UserAction.Delete, u)) return;
         if (MessageBox.Show($"{Loc.T("confirmDelUser")}\n\n{u}", Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-        try { UserManager.DeleteUser(u); RefreshUsers(); } catch (Exception ex) { ShowErr(ex); }
+        try { UserManager.DeleteUser(u); _ = RefreshUsers(); } catch (Exception ex) { ShowErr(ex); }
     }
 
     private void ResetPwd()
@@ -132,7 +140,7 @@ public partial class MainForm
     {
         var u = SelUser(); if (u == null) return;
         if (!enabled && Blocked(UserAction.Disable, u)) return;
-        try { UserManager.SetEnabled(u, enabled); RefreshUsers(); } catch (Exception ex) { ShowErr(ex); }
+        try { UserManager.SetEnabled(u, enabled); _ = RefreshUsers(); } catch (Exception ex) { ShowErr(ex); }
     }
 
     private void ChangeMembership(bool add)

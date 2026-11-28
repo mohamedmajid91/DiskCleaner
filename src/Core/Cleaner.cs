@@ -27,6 +27,7 @@ public static partial class Cleaner
         string ll   = Path.Combine(prof, "AppData", "LocalLow");
         string temp = Path.GetTempPath();
         string win  = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string pd   = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
 
         return new()
         {
@@ -34,10 +35,13 @@ public static partial class Cleaner
                 Paths=[temp, Path.Combine(lu,"Temp"), Path.Combine(win,"Temp"), Path.Combine(win,"Prefetch")] },
             new() { Key="winupdate", NameEn="Windows Update cache", NameAr="كاش تحديثات ويندوز",
                 Paths=[Path.Combine(win,"SoftwareDistribution","Download")], Services=["wuauserv","bits"] },
+            // كل البروفايلات (Default و Profile 1، 2...) مو بس الافتراضي
             new() { Key="chrome", NameEn="Chrome cache", NameAr="كاش متصفح Chrome",
-                Paths=[Path.Combine(lu,@"Google\Chrome\User Data\Default\Cache"), Path.Combine(lu,@"Google\Chrome\User Data\Default\Code Cache"), Path.Combine(lu,@"Google\Chrome\User Data\Default\GPUCache")] },
+                Dynamic=() => ChromiumCaches(Path.Combine(lu,@"Google\Chrome\User Data")) },
             new() { Key="edge", NameEn="Edge cache", NameAr="كاش متصفح Edge",
-                Paths=[Path.Combine(lu,@"Microsoft\Edge\User Data\Default\Cache"), Path.Combine(lu,@"Microsoft\Edge\User Data\Default\Code Cache"), Path.Combine(lu,@"Microsoft\Edge\User Data\Default\GPUCache")] },
+                Dynamic=() => ChromiumCaches(Path.Combine(lu,@"Microsoft\Edge\User Data")) },
+            new() { Key="brave", NameEn="Brave cache", NameAr="كاش متصفح Brave",
+                Dynamic=() => ChromiumCaches(Path.Combine(lu,@"BraveSoftware\Brave-Browser\User Data")) },
             new() { Key="firefox", NameEn="Firefox cache", NameAr="كاش متصفح Firefox",
                 Dynamic=() => {
                     var p = Path.Combine(lu, @"Mozilla\Firefox\Profiles");
@@ -54,13 +58,39 @@ public static partial class Cleaner
             new() { Key="thumbnails", NameEn="Thumbnail cache", NameAr="كاش الصور المصغّرة",
                 Files=[Path.Combine(lu,@"Microsoft\Windows\Explorer\thumbcache_*.db")] },
             new() { Key="crashdumps", NameEn="Crash dumps & error reports", NameAr="تقارير الأخطاء والكراش",
-                Paths=[@"C:\ProgramData\Microsoft\Windows\WER\ReportQueue", @"C:\ProgramData\Microsoft\Windows\WER\ReportArchive", Path.Combine(win,"Minidump")],
+                Paths=[Path.Combine(pd,@"Microsoft\Windows\WER\ReportQueue"), Path.Combine(pd,@"Microsoft\Windows\WER\ReportArchive"), Path.Combine(win,"Minidump"),
+                       // تقارير وكراشات البرامج الخاصة بالمستخدم
+                       Path.Combine(lu,"CrashDumps"), Path.Combine(lu,@"Microsoft\Windows\WER\ReportQueue"), Path.Combine(lu,@"Microsoft\Windows\WER\ReportArchive")],
                 Files=[Path.Combine(win,"MEMORY.DMP")] },
             new() { Key="winlogs", NameEn="Old Windows logs", NameAr="سجلّات ويندوز القديمة",
                 Paths=[Path.Combine(win,"Logs","CBS")], Files=[Path.Combine(win,"Logs","DISM","*.log")] },
+            new() { Key="deliveryopt", NameEn="Delivery Optimization cache", NameAr="كاش Delivery Optimization (تحديثات مشتركة)",
+                Special=SpecialKind.DeliveryOptimization },
             new() { Key="recyclebin", NameEn="Recycle Bin", NameAr="سلة المحذوفات", Special=SpecialKind.RecycleBin },
         };
     }
+
+    /// <summary>مجلدات الكاش لكل بروفايلات متصفح مبني على Chromium (Chrome/Edge/Brave).</summary>
+    private static IEnumerable<string> ChromiumCaches(string userData)
+    {
+        if (!Directory.Exists(userData)) yield break;
+        string[] profiles;
+        try { profiles = Directory.GetDirectories(userData); } catch { yield break; }
+        foreach (var p in profiles)
+        {
+            string name = Path.GetFileName(p);
+            if (!(name.Equals("Default", StringComparison.OrdinalIgnoreCase) || name.StartsWith("Profile ", StringComparison.OrdinalIgnoreCase)
+                  || name.Equals("Guest Profile", StringComparison.OrdinalIgnoreCase))) continue;
+            yield return Path.Combine(p, "Cache");
+            yield return Path.Combine(p, "Code Cache");
+            yield return Path.Combine(p, "GPUCache");
+        }
+    }
+
+    /// <summary>كاش Delivery Optimization (نسخ تحديثات ويندوز اللي يشاركها مع أجهزة ثانية).</summary>
+    private static string DeliveryOptCache =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            @"ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache");
 
     // ---- حساب الحجم ----
     public static long GetSize(CleanCategory c)
@@ -70,6 +100,7 @@ public static partial class Cleaner
             var info = new SHQUERYRBINFO { cbSize = Marshal.SizeOf<SHQUERYRBINFO>() };
             return SHQueryRecycleBinW(null, ref info) == 0 ? info.i64Size : 0;
         }
+        if (c.Special == SpecialKind.DeliveryOptimization) return DirSize(DeliveryOptCache);
         long total = 0;
         foreach (var p in c.ResolvePaths()) total += DirSize(p);
         foreach (var pat in c.Files) total += WildcardSize(pat);
@@ -109,6 +140,7 @@ public static partial class Cleaner
         try
         {
             if (c.Special == SpecialKind.RecycleBin) { SHEmptyRecycleBinW(IntPtr.Zero, null, 0x7); return; }
+            if (c.Special == SpecialKind.DeliveryOptimization) { ClearDeliveryOptimization(); return; }
             foreach (var p in c.ResolvePaths()) DeleteContents(p);
             foreach (var pat in c.Files) DeleteWildcard(pat);
         }
@@ -135,6 +167,24 @@ public static partial class Cleaner
 
     private static void TryDelete(string file)
     { try { File.SetAttributes(file, FileAttributes.Normal); File.Delete(file); } catch { } }
+
+    /// <summary>
+    /// الطريقة الرسمية لتفريغ الكاش (الخدمة DoSvc محمية وما تنوقف يدوياً).
+    /// متوفّر بويندوز 10 (1709) وأحدث؛ بغيره ما يسوي شي.
+    /// </summary>
+    private static void ClearDeliveryOptimization()
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("powershell.exe",
+                "-NoProfile -NonInteractive -Command \"Delete-DeliveryOptimizationCache -Force -ErrorAction Stop\"")
+            { UseShellExecute = false, CreateNoWindow = true };
+            using var p = System.Diagnostics.Process.Start(psi);
+            if (p != null && !p.WaitForExit(120000)) { try { p.Kill(); } catch { } }
+            Logger.Log($"Delivery Optimization cache cleared (exit {(p?.HasExited == true ? p.ExitCode : -1)})");
+        }
+        catch (Exception ex) { Logger.Log($"Delivery Optimization clean failed: {ex.Message}"); }
+    }
 
     private static void SetService(string name, bool start)
     {

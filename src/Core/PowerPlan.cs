@@ -24,6 +24,20 @@ public static class PowerPlan
         catch { return null; }
     }
 
+    /// <summary>اسم الخطة النشطة كما يكتبه ويندوز (بلغة النظام)، مثل "Balanced".</summary>
+    public static string? GetActiveSchemeName()
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("powercfg.exe", "/getactivescheme") { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+            using var p = Process.Start(psi);
+            string o = p?.StandardOutput.ReadToEnd() ?? ""; p?.WaitForExit(5000);
+            var m = System.Text.RegularExpressions.Regex.Match(o, @"\(([^)]+)\)\s*$");
+            return m.Success ? m.Groups[1].Value.Trim() : null;
+        }
+        catch { return null; }
+    }
+
     public static void RestoreScheme(string guid)
     {
         try { Process.Start(new ProcessStartInfo("powercfg.exe", "/setactive " + guid) { UseShellExecute = false, CreateNoWindow = true })?.WaitForExit(5000); Logger.Log($"Power plan restored -> {guid}"); }

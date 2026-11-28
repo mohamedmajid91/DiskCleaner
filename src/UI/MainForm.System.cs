@@ -26,9 +26,10 @@ public partial class MainForm
             BorderStyle = BorderStyle.FixedSingle, Anchor = AnchorStyles.Top | AnchorStyles.Right };
         _svcSearch.TextChanged += (_, _) => PopulateSvc(_svcSearch.Text);
 
-        _lvSvc = MakeList(4, 74, 724, 470); StyleList(_lvSvc);
+        _lvSvc = MakeList(4, 74, ListW, 528); StyleList(_lvSvc);
         _svcDisp = _lvSvc.Columns.Add("Service", 300); _svcName = _lvSvc.Columns.Add("Name", 160);
         _svcStatus = _lvSvc.Columns.Add("Status", 100); _svcStart = _lvSvc.Columns.Add("Startup", 120);
+        Theme.EnableSorting(_lvSvc);
 
         _btnRefSvc.Click     += (_, _) => RefreshSvc();
         _btnSvcStart.Click   += (_, _) => SvcAction(n => ServiceManager.Start(n), risky: false);
@@ -49,6 +50,7 @@ public partial class MainForm
 
     private void PopulateSvc(string? filter)
     {
+        _lvSvc.BeginUpdate();
         _lvSvc.Items.Clear();
         string f = (filter ?? "").Trim();
         foreach (var s in _svcList)
@@ -59,10 +61,11 @@ public partial class MainForm
             if (s.Status == "Running") it.ForeColor = Theme.TextCol; else it.ForeColor = Theme.Muted;
             _lvSvc.Items.Add(it);
         }
+        _lvSvc.EndUpdate();
     }
 
     /// <param name="risky">إيقاف/يدوي/تعطيل: ممنوع للخدمات الحرجة ويحتاج تأكيد لغيرها.</param>
-    private void SvcAction(Action<string> act, bool risky)
+    private async void SvcAction(Action<string> act, bool risky)
     {
         if (_lvSvc.SelectedItems.Count == 0) return;
         var item = _lvSvc.SelectedItems[0];
@@ -73,7 +76,11 @@ public partial class MainForm
             { MessageBox.Show(string.Format(Loc.T("svcCritical"), item.Text), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
             if (MessageBox.Show(string.Format(Loc.T("confirmSvc"), item.Text), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         }
-        try { act(name); } catch (Exception ex) { ShowErr(ex); }
+        // تشغيل/إيقاف خدمة ممكن ياخذ لحد 10 ثواني: بالخلفية حتى الواجهة ما تعلگ
+        _lvSvc.Enabled = false; UseWaitCursor = true;
+        try { await Task.Run(() => act(name)); }
+        catch (Exception ex) { ShowErr(ex); }
+        finally { _lvSvc.Enabled = true; UseWaitCursor = false; }
         RefreshSvc();
     }
 
@@ -81,8 +88,9 @@ public partial class MainForm
     private void BuildTasksTab(Panel tp)
     {
         _btnRefTask = MakeMini(4, 6, 90); _btnTaskEn = MakeMini(100, 6, 90); _btnTaskDis = MakeMini(196, 6, 90); _btnTaskDel = MakeMini(292, 6, 90);
-        _lvTask = MakeList(4, 44, 724, 500); StyleList(_lvTask);
-        _tkName = _lvTask.Columns.Add("Task", 420); _tkStatus = _lvTask.Columns.Add("Status", 120); _tkNext = _lvTask.Columns.Add("Next run", 170);
+        _lvTask = MakeList(4, 44, ListW, 558); StyleList(_lvTask);
+        _tkName = _lvTask.Columns.Add("Task", 420); _tkStatus = _lvTask.Columns.Add("Status", 120); _tkNext = _lvTask.Columns.Add("Next run", 160);
+        Theme.EnableSorting(_lvTask);
 
         _btnRefTask.Click += (_, _) => RefreshTasks();
         _btnTaskEn.Click  += (_, _) => TaskAction(n => ScheduledTasks.Enable(n, true));
@@ -96,23 +104,36 @@ public partial class MainForm
         tp.Controls.AddRange(new Control[] { _btnRefTask, _btnTaskEn, _btnTaskDis, _btnTaskDel, _lvTask });
     }
 
-    private void RefreshTasks()
+    private async void RefreshTasks()
     {
         _btnRefTask.Enabled = false;
-        Task.Run(() => ScheduledTasks.List()).ContinueWith(t =>
-            BeginInvoke((MethodInvoker)(() =>
+        try
+        {
+            var tasks = await Task.Run(ScheduledTasks.List);
+            _lvTask.BeginUpdate();
+            _lvTask.Items.Clear();
+            foreach (var tk in tasks)
             {
-                _lvTask.Items.Clear();
-                foreach (var tk in t.Result)
-                {
-                    var it = new ListViewItem(tk.Name);
-                    it.SubItems.Add(tk.Status); it.SubItems.Add(tk.NextRun);
-                    if (tk.Status.Contains("Disabled", StringComparison.OrdinalIgnoreCase)) it.ForeColor = Theme.Muted;
-                    _lvTask.Items.Add(it);
-                }
-                _btnRefTask.Enabled = true;
-            })));
+                var it = new ListViewItem(tk.Name) { Tag = tk };
+                it.AddSorted(TaskStateText(tk.State), (int)tk.State);
+                it.AddSorted(tk.NextRun?.ToString("yyyy-MM-dd HH:mm") ?? "-", tk.NextRun ?? DateTime.MaxValue);
+                if (tk.State == TaskState.Disabled) it.ForeColor = Theme.Muted;
+                _lvTask.Items.Add(it);
+            }
+            _lvTask.EndUpdate();
+        }
+        catch (Exception ex) { Logger.Log($"Task list failed: {ex.Message}"); }
+        finally { _btnRefTask.Enabled = true; }
     }
+
+    private static string TaskStateText(TaskState s) => s switch
+    {
+        TaskState.Ready    => Loc.T("taskReady"),
+        TaskState.Running  => Loc.T("taskRunning"),
+        TaskState.Disabled => Loc.T("disabled"),
+        TaskState.Queued   => Loc.T("taskQueued"),
+        _ => "-",
+    };
 
     private void TaskAction(Action<string> act)
     {
