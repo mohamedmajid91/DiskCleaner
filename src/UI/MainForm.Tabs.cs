@@ -259,7 +259,7 @@ public partial class MainForm
             // Tag = العنصر كامل (الاسم + النطاق) حتى التفعيل/التعطيل يكتب بالـ hive الصحيح
             var it = new ListViewItem(s.Name) { Tag = s };
             string state = s.Enabled ? Loc.T("enabled") : Loc.T("disabled");
-            it.SubItems.Add(s.Suspicious ? $"{state} ⚠ {Loc.T("suspicious")}" : state);
+            it.SubItems.Add(s.Suspicious ? $"{state} ({Loc.T("suspicious")})" : state);
             it.SubItems.Add(s.Scope); it.SubItems.Add(s.Command);
             it.ForeColor = s.Suspicious ? Color.FromArgb(230, 130, 90) : (s.Enabled ? Theme.TextCol : Theme.Muted);
             _lvStartup.Items.Add(it);
