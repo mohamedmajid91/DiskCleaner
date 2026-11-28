@@ -17,7 +17,7 @@ public static class Loc
         ["cleanSel"]     = ("Clean Selected", "تنظيف المحدد"),
         ["freeRam"]      = ("Free RAM", "تحرير الذاكرة (RAM)"),
         ["close"]        = ("Close", "إغلاق"),
-        ["autoRam"]      = ("Auto-free RAM every 10 min (while app is open)", "تحرير الرام تلقائياً كل 10 دقائق (طالما البرنامج مفتوح)"),
+        ["autoRam"]      = ("Auto-free RAM when usage goes above 85% (checked every 5 min while the app is open)", "تحرير الرام تلقائياً إذا الاستخدام تجاوز 85% (يفحص كل 5 دقائق طالما البرنامج مفتوح)"),
         ["restore"]      = ("Create a restore point before cleaning", "إنشاء نقطة استعادة قبل التنظيف"),
         ["totalClean"]   = ("Total cleanable", "المجموع القابل للتنظيف"),
         ["pressAnalyze"] = ("Press (Analyze) to calculate sizes", "اضغط (تحليل) لحساب الأحجام"),
@@ -28,7 +28,7 @@ public static class Loc
         ["freeingRam"]   = ("Freeing RAM...", "جاري تحرير الذاكرة..."),
         ["ramDone"]      = ("RAM freed.", "تم تحرير الذاكرة."),
         ["restoring"]    = ("Creating restore point...", "جاري إنشاء نقطة استعادة..."),
-        ["autoOn"]       = ("Auto-free enabled (every 10 min).", "التحرير التلقائي مُفعّل (كل 10 دقائق)."),
+        ["autoOn"]       = ("Auto-free enabled (when RAM usage is above 85%).", "التحرير التلقائي مُفعّل (لمن استخدام الرام يتجاوز 85%)."),
         ["autoOff"]      = ("Auto-free disabled.", "التحرير التلقائي متوقّف."),
         ["noSelect"]     = ("No category selected.", "ما اخترت ولا فئة."),
         ["warn"]         = ("Warning", "تنبيه"),
@@ -139,7 +139,7 @@ public static class Loc
         ["kindReg"]      = ("Registry", "رجستري"),
 
         // المستخدمون والمجموعات
-        ["tabUsers"]     = ("Users & Groups", "المستخدمون والمجموعات"),
+        ["tabUsers"]     = ("Users & Groups", "المستخدمون"),   // الاسم الكامل أعرض من القائمة الجانبية
         ["newUser"]      = ("New user", "مستخدم جديد"),
         ["delUser"]      = ("Delete", "حذف"),
         ["resetPwd"]     = ("Reset password", "تغيير كلمة السر"),
@@ -241,6 +241,34 @@ public static class Loc
         ["fdActExplorer"]  = ("Close the folder window", "سكّر نافذة المجلد"),
         ["fdActKeep"]      = ("Protected - deleted at restart", "محمي - ينحذف بإعادة التشغيل"),
         ["colAction"]      = ("Action", "الإجراء"),
+
+        // تحسينات الواجهة والأدوات
+        ["unexpectedError"]  = ("Something went wrong, but the app is still running. Details were saved to the log:", "صار خطأ غير متوقع، بس البرنامج بعده شغّال. التفاصيل انحفظت بالسجل:"),
+        ["drives"]           = ("Drives", "الأقراص"),
+        ["freeOf"]           = ("{0} free of {1}", "{0} فارغ من {1}"),
+        ["uptime"]           = ("Up", "شغّال من"),
+        ["dayShort"]         = ("d", "ي"),
+        ["hourShort"]        = ("h", "س"),
+        ["minShort"]         = ("m", "د"),
+        ["restoreFailed"]    = ("The restore point could not be created. Continue cleaning without it?", "ما گدرت أسوّي نقطة استعادة. أكمل التنظيف بدونها؟"),
+        ["restoreRecent"]    = ("Windows already made a restore point in the last 24 hours, so a new one wasn't needed.", "ويندوز مسوّي نقطة استعادة خلال آخر 24 ساعة، فما احتجنا وحدة جديدة."),
+        ["scanStopped"]      = ("Scan stopped.", "توقّف الفحص."),
+        ["scanFailed"]       = ("Scan failed (see the log).", "فشل الفحص (شوف السجل)."),
+        ["scannedFiles"]     = ("Scanning... {0} files", "جاري الفحص... {0} ملف"),
+        ["comparedFiles"]    = ("Comparing... {0} files", "جاري المقارنة... {0} ملف"),
+        ["dupSummary"]       = ("{0} duplicate groups · {1} can be freed", "{0} مجموعة مكرّرة · تگدر توفّر {1}"),
+        ["openLocation"]     = ("Open file location", "فتح مكان الملف"),
+        ["copyPath"]         = ("Copy path", "نسخ المسار"),
+        ["deleteSomeFailed"] = ("{0} file(s) could not be deleted (in use or no permission). Try Force delete.", "{0} ملف ما انحذف (مستخدم أو ما في صلاحية). جرّب الحذف بالقوة."),
+        ["powerNow"]         = ("Active plan:", "الخطة الحالية:"),
+        ["schedFail"]        = ("Windows Task Scheduler refused the change. See the log for details.", "مجدول المهام بويندوز رفض التغيير. التفاصيل بالسجل."),
+        ["confirmClearHist"] = ("Clear the whole cleanup history?", "مسح سجل التنظيف كله؟"),
+        ["appsCount"]        = ("{0} programs", "{0} برنامج"),
+        ["searchApp"]        = ("Search programs...", "بحث عن برنامج..."),
+        ["removingLeft"]     = ("Removing leftovers...", "جاري حذف البقايا..."),
+        ["taskReady"]        = ("Ready", "جاهزة"),
+        ["taskRunning"]      = ("Running", "شغّالة"),
+        ["taskQueued"]       = ("Queued", "بالانتظار"),
     };
 
     /// <summary>يرجّع النص حسب اللغة الحالية.</summary>
