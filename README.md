@@ -33,13 +33,22 @@ A safe, bilingual (Arabic / English) Windows maintenance suite: clean disk cache
 | **Uninstall** | Deep uninstall + leftover cleanup (registry & files) with backup | إزالة عميقة + حذف البقايا مع نسخ احتياطي |
 | **Startup** | Enable/disable startup programs (reversible) | تفعيل/تعطيل برامج الإقلاع |
 | **Processes** | Top memory hogs + end task | أكثر العمليات استهلاكاً + إنهاء |
-| **Schedule** | Automatic weekly cleanup (Task Scheduler) | تنظيف أسبوعي تلقائي |
+| **Schedule** | Automatic weekly cleanup (Task Scheduler) — never empties the Recycle Bin | تنظيف أسبوعي تلقائي — ما يفرّغ سلة المحذوفات أبداً |
 | **History** | Cleanup log + total space freed | سجل + إجمالي المساحة الموفّرة |
 
-Also: live **Arabic ⇄ English** toggle, system tray, settings persistence, activity log, restore points, self-update, and a **silent CLI**: `DiskCleaner.exe /clean /silent`.
+Also: live **Arabic ⇄ English** toggle, system tray, settings persistence, activity log, restore points, **SHA-256-verified self-update**, and a **silent CLI**: `DiskCleaner.exe /clean /silent` (the silent/scheduled cleanup never empties the Recycle Bin).
 
 ### Safe by design / آمن بالتصميم
-Never touches personal files (Downloads, Documents, Desktop, Pictures, bookmarks, passwords). Deep-uninstall leftovers are moved to a **quarantine** folder and registry keys are **exported (.reg)** before removal — nothing is hard-deleted.
+- Never touches personal files (Downloads, Documents, Desktop, Pictures, bookmarks, passwords).
+- Deep-uninstall leftovers are matched conservatively (exact name match only); only the program's own install folder and uninstall entry are pre-selected. Folders are moved to a **quarantine** folder, and a registry key is deleted only after its **.reg export succeeds**. System and user folders and shared registry keys are never touched.
+- Large-files and duplicates scans skip Windows, Program Files and other system folders; deleting duplicates always keeps at least one copy.
+- Core Windows processes and services are protected from end task / suspend / stop / disable, and you can't delete, disable or demote the account you're signed in with or the last administrator.
+- Self-update downloads next to the exe and is installed only if its SHA-256 matches `DiskCleaner.exe.sha256` from the same release.
+
+- لا يلمس الملفات الشخصية. بقايا الإزالة تُطابق بحذر (تطابق اسم كامل فقط)، ومجلد البرنامج ومفتاح إزالته فقط محددين مسبقاً. المجلدات تنتقل للحجر، ومفتاح الرجستري ما ينحذف إلا بعد نجاح نسخه الاحتياطي (.reg).
+- فحص الملفات الكبيرة والمكرّرة يتخطّى مجلدات النظام، وحذف المكرّرات يبقي نسخة وحدة على الأقل.
+- عمليات وخدمات ويندوز الأساسية محمية، وما تگدر تحذف أو تعطّل حسابك الحالي أو آخر مدير.
+- التحديث الذاتي ما يتثبّت إلا إذا تطابقت بصمته SHA-256.
 
 ---
 

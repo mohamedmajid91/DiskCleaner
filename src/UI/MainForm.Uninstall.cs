@@ -16,7 +16,7 @@ public partial class MainForm
         _btnRefApps   = MakeBtn(12, 8, 120, Theme.Accent, Theme.AccentH);  _btnRefApps.Size = new(120, 30);
         _btnUninstall = MakeBtn(140, 8, 120, Theme.Gray, Theme.GrayH);     _btnUninstall.Size = new(120, 30);
         _btnScanLeft  = MakeBtn(268, 8, 120, Theme.Gray, Theme.GrayH);     _btnScanLeft.Size = new(120, 30);
-        _lblUnin = new Label { ForeColor = Theme.Muted, Location = new(396, 14), Size = new(196, 20) };
+        _lblUnin = new Label { ForeColor = Theme.Muted, Location = new(396, 6), Size = new(196, 38) };   // سطرين
 
         _lvApps = MakeList(12, 46, 576, 210);
         _lvApps.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -61,9 +61,20 @@ public partial class MainForm
         if (app == null) { MessageBox.Show(Loc.T("selectAppFirst"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
         if (MessageBox.Show($"{Loc.T("confirmUninstall")}\n\n{app.Name}", Loc.T("tabUninstall"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
-        _lblUnin.Text = Loc.T("uninstalling"); SetUninBusy(true);
-        Task.Run(() => { Uninstaller.RunNativeUninstaller(app); return Uninstaller.ScanLeftovers(app); })
-            .ContinueWith(t => BeginInvoke((MethodInvoker)(() => { SetUninBusy(false); PopulateLeftovers(t.Result); })));
+        _lblUnin.Text = Loc.T("uninstalling"); SetUninBusy(true); _lvLeft.Items.Clear();
+        // إذا البرنامج بعده مثبّت بعد ما طلعت أداة الإزالة (ألغاها المستخدم، أو نسخت نفسها لـ Temp وبعدها شغّالة)
+        // ما نفحص؛ وإلا راح نعرض البرنامج كله كبقايا.
+        Task.Run(() => { Uninstaller.RunNativeUninstaller(app); return Uninstaller.IsStillInstalled(app) ? null : Uninstaller.ScanLeftovers(app); })
+            .ContinueWith(t => BeginInvoke((MethodInvoker)(() =>
+            {
+                SetUninBusy(false);
+                if (t.Result == null)
+                {
+                    _lblUnin.Text = Loc.T("stillInstShort");
+                    MessageBox.Show(Loc.T("stillInstalled"), Loc.T("tabUninstall"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                else PopulateLeftovers(t.Result, stillInstalled: false);
+            })));
     }
 
     private void DoScanLeftovers()
@@ -71,21 +82,23 @@ public partial class MainForm
         var app = SelApp();
         if (app == null) { MessageBox.Show(Loc.T("selectAppFirst"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
         _lblUnin.Text = Loc.T("scanningLeft"); SetUninBusy(true);
-        Task.Run(() => Uninstaller.ScanLeftovers(app))
-            .ContinueWith(t => BeginInvoke((MethodInvoker)(() => { SetUninBusy(false); PopulateLeftovers(t.Result); })));
+        Task.Run(() => (items: Uninstaller.ScanLeftovers(app), installed: Uninstaller.IsStillInstalled(app)))
+            .ContinueWith(t => BeginInvoke((MethodInvoker)(() => { SetUninBusy(false); PopulateLeftovers(t.Result.items, t.Result.installed); })));
     }
 
-    private void PopulateLeftovers(List<Leftover> items)
+    private void PopulateLeftovers(List<Leftover> items, bool stillInstalled)
     {
         _lvLeft.Items.Clear();
         foreach (var lo in items)
         {
-            var it = new ListViewItem(KindText(lo.Kind)) { Tag = lo, Checked = true };
+            // نحدّد مسبقاً فقط العناصر الآمنة؛ الباقي يراجعه المستخدم ويختار بنفسه
+            var it = new ListViewItem(KindText(lo.Kind)) { Tag = lo, Checked = lo.Recommended };
             it.SubItems.Add(lo.Kind == LeftoverKind.Registry ? "-" : Theme.FormatSize(lo.Size));
             it.SubItems.Add(lo.Path);
+            if (!lo.Recommended) it.ForeColor = Theme.Muted;
             _lvLeft.Items.Add(it);
         }
-        _lblUnin.Text = items.Count == 0 ? Loc.T("noLeft") : Loc.T("leftFound");
+        _lblUnin.Text = items.Count == 0 ? Loc.T("noLeft") : stillInstalled ? Loc.T("leftLive") : Loc.T("leftFound");
     }
 
     private void DoRemoveLeftovers()
@@ -93,10 +106,11 @@ public partial class MainForm
         var list = _lvLeft.Items.Cast<ListViewItem>().Where(i => i.Checked).Select(i => (Leftover)i.Tag!).ToList();
         if (list.Count == 0) return;
         if (MessageBox.Show(Loc.T("confirmRemoveLeft"), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-        var (n, backup) = Uninstaller.RemoveLeftovers(list);
+        var (removed, skipped, backup) = Uninstaller.RemoveLeftovers(list);
         _lvLeft.Items.Clear();
         RefreshApps(); UpdateHeader();
-        MessageBox.Show($"{string.Format(Loc.T("removedLeft"), n)}\n{backup}", Loc.T("tabUninstall"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+        MessageBox.Show($"{string.Format(Loc.T("removedLeft"), removed, skipped)}\n{backup}", Loc.T("tabUninstall"), MessageBoxButtons.OK,
+            skipped > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
     }
 
     private void SetUninBusy(bool busy)

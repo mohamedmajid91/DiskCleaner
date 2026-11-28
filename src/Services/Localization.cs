@@ -50,6 +50,7 @@ public static class Loc
         ["updInstall"]   = ("Download and install the update now? The app will restart.", "تنزيل وتثبيت التحديث الآن؟ سيُعاد تشغيل البرنامج تلقائياً."),
         ["downloading"]  = ("Downloading update", "جاري تنزيل التحديث"),
         ["updReady"]     = ("Installing and restarting...", "جاري التثبيت وإعادة التشغيل..."),
+        ["updVerifyFail"]= ("The downloaded update failed its SHA-256 check and was deleted. Nothing was installed.", "التحديث المنزّل فشل بفحص البصمة SHA-256 وانحذف. ما تثبّت شي."),
         ["langBtn"]      = ("عربي", "English"),
         ["trayShow"]     = ("Show app", "إظهار البرنامج"),
         ["trayRam"]      = ("Free RAM now", "تحرير الذاكرة الآن"),
@@ -79,7 +80,11 @@ public static class Loc
         ["scanDone"]     = ("Scan done.", "خلص الفحص."),
         ["noItems"]      = ("Nothing found.", "ما في نتائج."),
         ["confirmDelete"]= ("Permanently delete the selected files?", "حذف الملفات المحددة نهائياً؟"),
+        ["keptOne"]      = ("{0} duplicate group(s) were fully selected; one copy of each is kept.", "{0} مجموعة مكرّرة كانت محددة بالكامل؛ تم إبقاء نسخة وحدة من كل وحدة."),
+        ["blockedSys"]   = ("{0} system file(s) were skipped and won't be deleted.", "{0} ملف نظام تم تخطيه وما راح ينحذف."),
+        ["nothingToDelete"] = ("Nothing to delete.", "ما في شي ينحذف."),
         ["confirmKill"]  = ("End the selected process?", "إنهاء العملية المحددة؟"),
+        ["procProtected"]= ("Protected Windows process — this action is blocked: {0}", "عملية نظام محمية — هذا الإجراء ممنوع: {0}"),
         ["enabled"]      = ("Enabled", "مُفعّل"),
         ["disabled"]     = ("Disabled", "معطّل"),
 
@@ -103,7 +108,7 @@ public static class Loc
         ["schedOff"]     = ("Weekly cleanup is OFF.", "التنظيف الأسبوعي متوقّف."),
         ["enableWeekly"] = ("Enable weekly cleanup", "تفعيل التنظيف الأسبوعي"),
         ["disableWeekly"]= ("Disable weekly cleanup", "تعطيل التنظيف الأسبوعي"),
-        ["schedInfo"]    = ("Runs a silent cleanup automatically every week.", "ينفّذ تنظيفاً صامتاً تلقائياً كل أسبوع."),
+        ["schedInfo"]    = ("Runs a silent cleanup automatically every week. The Recycle Bin is never emptied automatically.", "ينفّذ تنظيفاً صامتاً تلقائياً كل أسبوع. سلة المحذوفات ما تنفرغ تلقائياً أبداً."),
 
         // السجل
         ["totalFreed"]   = ("Total space freed", "إجمالي المساحة الموفّرة"),
@@ -121,10 +126,13 @@ public static class Loc
         ["confirmUninstall"] = ("Run the official uninstaller for this program?", "تشغيل أداة الإزالة الرسمية لهذا البرنامج؟"),
         ["uninstalling"] = ("Uninstalling...", "جاري الإزالة..."),
         ["scanningLeft"] = ("Scanning for leftovers...", "جاري فحص البقايا..."),
-        ["leftFound"]    = ("Leftovers found - review and remove", "بقايا موجودة - راجعها واحذفها"),
+        ["leftFound"]    = ("Checked items are safe; review the rest", "المحدد آمن؛ راجع الباقي"),
+        ["leftLive"]     = ("Still installed - nothing preselected", "البرنامج بعده مثبّت - ما تحدد شي"),
+        ["stillInstalled"] = ("The program still looks installed (the uninstaller was cancelled or is still running).\n\nFinish the uninstaller, then press \"Scan leftovers\".", "البرنامج بعده يبيّن مثبّت (أداة الإزالة انلغت أو بعدها شغّالة).\n\nكمّل أداة الإزالة، وبعدين اضغط \"فحص البقايا\"."),
+        ["stillInstShort"] = ("Still installed", "بعده مثبّت"),
         ["noLeft"]       = ("No leftovers found.", "ما في بقايا."),
         ["confirmRemoveLeft"] = ("Move the selected leftovers to backup (quarantine)?\nA registry backup (.reg) is saved first.", "نقل البقايا المحددة للنسخ الاحتياطي (حجر)؟\nيُحفظ نسخ احتياطي للرجستري (.reg) أولاً."),
-        ["removedLeft"]  = ("Removed {0} leftovers. Backup:", "تم حذف {0} من البقايا. النسخة الاحتياطية:"),
+        ["removedLeft"]  = ("Removed {0} leftovers, skipped {1} (protected or backup failed - see log). Backup:", "تم حذف {0} من البقايا، وتخطّي {1} (محمي أو فشل النسخ الاحتياطي - شوف السجل). النسخة الاحتياطية:"),
         ["selectAppFirst"] = ("Select a program first.", "اختر برنامجاً أولاً."),
         ["kindFile"]     = ("File", "ملف"),
         ["kindDir"]      = ("Folder", "مجلد"),
@@ -153,6 +161,9 @@ public static class Loc
         ["renameUser"]   = ("Rename", "إعادة تسمية"),
         ["promptNewName"]= ("New account name:", "اسم الحساب الجديد:"),
         ["cantRenameSelf"]=("You can't rename the account you're currently signed in with.", "ما تگدر تعيد تسمية الحساب اللي داخل بيه حالياً."),
+        ["userGuardSelf"]= ("You can't delete or disable the account you're currently signed in with.", "ما تگدر تحذف أو تعطّل الحساب اللي داخل بيه حالياً."),
+        ["userGuardSelfAdmin"]= ("You can't remove the account you're signed in with from Administrators.", "ما تگدر تطلّع الحساب اللي داخل بيه من مجموعة المدراء (Administrators)."),
+        ["userGuardLastAdmin"]= ("This is the last enabled administrator. Doing this would lock you out of admin access.", "هذا آخر حساب مدير مفعّل. إذا سويت هيج راح تنقفل عليك صلاحيات المدير."),
 
         // المعالج (CPU)
         ["colCpu"]       = ("CPU", "المعالج"),
@@ -184,6 +195,8 @@ public static class Loc
         ["colDisplay"]   = ("Service", "الخدمة"),
         ["colStartType"] = ("Startup", "البدء"),
         ["searchSvc"]    = ("Search service...", "بحث عن خدمة..."),
+        ["svcCritical"]  = ("\"{0}\" is a core Windows service. Stopping or disabling it can break Windows, so it's blocked.", "\"{0}\" خدمة أساسية بويندوز. إيقافها أو تعطيلها يخرّب النظام، فهذا ممنوع."),
+        ["confirmSvc"]   = ("Change \"{0}\"? Stopping or disabling a service can break programs that depend on it.", "تغيير \"{0}\"؟ إيقاف أو تعطيل خدمة ممكن يخرّب البرامج اللي تعتمد عليها."),
 
         // المهام المجدولة
         ["tabTasks"]     = ("Scheduled tasks", "المهام المجدولة"),
