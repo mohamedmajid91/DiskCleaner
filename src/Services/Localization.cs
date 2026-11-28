@@ -209,6 +209,38 @@ public static class Loc
 
         // مشبوه
         ["suspicious"]   = ("Suspicious", "مشبوه"),
+
+        // الحذف بالقوة
+        ["tabForce"]       = ("Force delete", "حذف بالقوة"),
+        ["fdInfo"]         = ("Deletes a file or folder that Windows refuses to delete: closes the programs using it, takes ownership, and anything still locked is deleted at the next restart. Windows system folders are always protected.",
+                              "يحذف ملف أو مجلد ويندوز يرفض يحذفه: يسكّر البرامج اللي تستخدمه، ياخذ الملكية، واللي يبقى مقفول ينحذف بإعادة التشغيل الجاية. مجلدات ويندوز محمية دائماً."),
+        ["fdPathHint"]     = ("File or folder path", "مسار الملف أو المجلد"),
+        ["fdBrowseFile"]   = ("Choose file...", "اختر ملف..."),
+        ["fdBrowseFolder"] = ("Choose folder...", "اختر مجلد..."),
+        ["fdScan"]         = ("What's locking it?", "شنو قافله؟"),
+        ["fdDelete"]       = ("Force delete", "حذف بالقوة"),
+        ["fdNoPath"]       = ("Choose a file or folder first.", "اختر ملف أو مجلد أولاً."),
+        ["fdNotFound"]     = ("This path doesn't exist.", "هذا المسار مو موجود."),
+        ["fdBlocked"]      = ("This is a protected Windows location and can't be force-deleted.", "هذا مكان محمي بويندوز، وما ينحذف بالقوة."),
+        ["fdScanning"]     = ("Checking which programs are using it...", "جاري فحص البرامج اللي تستخدمه..."),
+        ["fdNoLocks"]      = ("No program is using it.", "ما في برنامج يستخدمه."),
+        ["fdLocks"]        = ("{0} program(s) are using it.", "{0} برنامج يستخدمه."),
+        ["fdTruncated"]    = (" (only the first {0} files were checked)", " (انفحص أول {0} ملف بس)"),
+        ["fdConfirm"]      = ("Permanently force-delete this?", "حذف هذا نهائياً بالقوة؟"),
+        ["fdWillClose"]    = ("These programs/services will be closed:", "راح تتسكّر هاي البرامج/الخدمات:"),
+        ["fdCantClose"]    = ("These are protected and won't be closed (what they lock is deleted at restart):", "هاي محمية وما تتسكّر (اللي قافلينه ينحذف بإعادة التشغيل):"),
+        ["fdPermanent"]    = ("It does NOT go to the Recycle Bin and can't be undone.", "ما يروح لسلة المحذوفات، وما ينرجع."),
+        ["fdWorking"]      = ("Deleting...", "جاري الحذف..."),
+        ["fdResult"]       = ("Deleted: {0} · Programs closed: {1} · At next restart: {2} · Failed: {3}", "انحذف: {0} · برامج تسكّرت: {1} · بإعادة التشغيل: {2} · فشل: {3}"),
+        ["fdRebootAsk"]    = ("Some items are still locked and will be deleted at the next restart. Restart now?", "بعض الملفات بعدها مقفولة وراح تنحذف بإعادة التشغيل. أعيد التشغيل هسه؟"),
+        ["fdTypeApp"]      = ("Program", "برنامج"),
+        ["fdTypeService"]  = ("Service", "خدمة"),
+        ["fdTypeExplorer"] = ("File Explorer", "مستكشف الملفات"),
+        ["fdTypeSystem"]   = ("System", "نظام"),
+        ["fdActClose"]     = ("Will be closed", "راح يتسكّر"),
+        ["fdActExplorer"]  = ("Close the folder window", "سكّر نافذة المجلد"),
+        ["fdActKeep"]      = ("Protected - deleted at restart", "محمي - ينحذف بإعادة التشغيل"),
+        ["colAction"]      = ("Action", "الإجراء"),
     };
 
     /// <summary>يرجّع النص حسب اللغة الحالية.</summary>
