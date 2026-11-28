@@ -30,6 +30,7 @@ A safe, bilingual (Arabic / English) Windows maintenance suite: clean disk cache
 | **Free RAM** | Release RAM cache (+ optional auto every 10 min) | تحرير كاش الرام (+ تلقائي اختياري) |
 | **Large files** | Find the biggest files on any drive | أكبر الملفات في أي قرص |
 | **Duplicates** | Detect duplicate files by SHA-256 | كشف المكرّرات بالبصمة |
+| **Force delete** | Delete locked files/folders: closes the programs using them, takes ownership, deletes the rest at restart (Windows folders protected) | حذف الملفات/المجلدات المقفولة: يسكّر البرامج اللي تستخدمها، ياخذ الملكية، والباقي بإعادة التشغيل (مجلدات ويندوز محمية) |
 | **Uninstall** | Deep uninstall + leftover cleanup (registry & files) with backup | إزالة عميقة + حذف البقايا مع نسخ احتياطي |
 | **Startup** | Enable/disable startup programs (reversible) | تفعيل/تعطيل برامج الإقلاع |
 | **Processes** | Top memory hogs + end task | أكثر العمليات استهلاكاً + إنهاء |
