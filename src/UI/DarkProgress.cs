@@ -21,12 +21,17 @@ public sealed class DarkProgress : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        using (var bg = new SolidBrush(Theme.Gray)) g.FillRectangle(bg, ClientRectangle);
-        int w = (int)((long)ClientSize.Width * _value / _max);
-        if (w <= 0) return;
+        g.Clear(Parent?.BackColor ?? Theme.Dark);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        float rad = Math.Min(4, ClientSize.Height / 2f);
+        var r = new RectangleF(0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+        using (var bg = new SolidBrush(Theme.Track)) using (var p = Fluent.Round(r, rad)) g.FillPath(bg, p);
+        float w = r.Width * _value / _max;
+        if (w < rad * 2) return;
         // بالعربي يتعبى من اليمين
-        int x = RightToLeft == RightToLeft.Yes ? ClientSize.Width - w : 0;
+        float x = RightToLeft == RightToLeft.Yes ? r.Right - w : 0;
         using var fill = new SolidBrush(Theme.Accent);
-        g.FillRectangle(fill, x, 0, w, ClientSize.Height);
+        using var fp = Fluent.Round(new RectangleF(x, 0, w, r.Height), rad);
+        g.FillPath(fill, fp);
     }
 }

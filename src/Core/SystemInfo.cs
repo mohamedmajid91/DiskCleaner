@@ -58,6 +58,13 @@ public static class SystemInfo
         return (0, 0);
     }
 
+    /// <summary>حجم الرام الكلي GB.</summary>
+    public static double TotalRamGb()
+    {
+        var m = new MEMORYSTATUSEX();
+        return GlobalMemoryStatusEx(m) ? Math.Round(m.ullTotalPhys / 1073741824.0, 1) : 0;
+    }
+
     /// <summary>أقراص ثابتة متاحة (C:, D:, ...).</summary>
     public static IEnumerable<DriveInfo> FixedDrives() =>
         DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady);

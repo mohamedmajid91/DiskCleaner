@@ -73,8 +73,8 @@ public partial class MainForm
         if (risky)
         {
             if (ServiceManager.IsCritical(name))
-            { MessageBox.Show(string.Format(Loc.T("svcCritical"), item.Text), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-            if (MessageBox.Show(string.Format(Loc.T("confirmSvc"), item.Text), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            { FluentDialog.Show(string.Format(Loc.T("svcCritical"), item.Text), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (FluentDialog.Show(string.Format(Loc.T("confirmSvc"), item.Text), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         }
         // تشغيل/إيقاف خدمة ممكن ياخذ لحد 10 ثواني: بالخلفية حتى الواجهة ما تعلگ
         _lvSvc.Enabled = false; UseWaitCursor = true;
@@ -98,7 +98,7 @@ public partial class MainForm
         _btnTaskDel.Click += (_, _) =>
         {
             if (_lvTask.SelectedItems.Count == 0) return;
-            if (MessageBox.Show(Loc.T("confirmDelTask"), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            if (FluentDialog.Show(Loc.T("confirmDelTask"), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             TaskAction(ScheduledTasks.Delete);
         };
         tp.Controls.AddRange(new Control[] { _btnRefTask, _btnTaskEn, _btnTaskDis, _btnTaskDel, _lvTask });

@@ -25,7 +25,7 @@ public partial class MainForm
         _btnFdFolder = MakeMini(606, 52, 122); _btnFdFolder.Anchor = AnchorStyles.Top | AnchorStyles.Right;
 
         _btnFdScan   = MakeBtn(4, 90, 210, Theme.Gray, Theme.GrayH);                                    _btnFdScan.Size = new(210, 34);
-        _btnFdDelete = MakeBtn(222, 90, 230, Color.FromArgb(176, 62, 62), Color.FromArgb(200, 76, 76)); _btnFdDelete.Size = new(230, 34);
+        _btnFdDelete = MakeBtn(222, 90, 230, Theme.Danger, Theme.DangerH); _btnFdDelete.Size = new(230, 34);
 
         _lblFdStatus = new Label { ForeColor = Theme.Muted, Location = new(4, 132), Size = new(724, 22), Anchor = topLR };
 
@@ -57,12 +57,12 @@ public partial class MainForm
     private string? ValidFdPath()
     {
         string p = _fdPath.Text.Trim().Trim('"').Trim();
-        if (p.Length == 0) { MessageBox.Show(Loc.T("fdNoPath"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return null; }
-        try { p = Path.GetFullPath(p); } catch { MessageBox.Show(Loc.T("fdNotFound"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return null; }
+        if (p.Length == 0) { FluentDialog.Show(Loc.T("fdNoPath"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return null; }
+        try { p = Path.GetFullPath(p); } catch { FluentDialog.Show(Loc.T("fdNotFound"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return null; }
         bool exists;
         try { File.GetAttributes(p); exists = true; } catch (FileNotFoundException) { exists = false; } catch (DirectoryNotFoundException) { exists = false; } catch { exists = true; }
-        if (!exists) { MessageBox.Show(Loc.T("fdNotFound"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return null; }
-        if (SafePaths.IsForceDeleteBlocked(p)) { MessageBox.Show(Loc.T("fdBlocked"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Stop); return null; }
+        if (!exists) { FluentDialog.Show(Loc.T("fdNotFound"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return null; }
+        if (SafePaths.IsForceDeleteBlocked(p)) { FluentDialog.Show(Loc.T("fdBlocked"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Stop); return null; }
         return p;
     }
 
@@ -102,7 +102,7 @@ public partial class MainForm
             it.SubItems.Add(l.Pid.ToString());
             it.SubItems.Add(LockerTypeText(l.Kind));
             it.SubItems.Add(l.CanClose ? Loc.T("fdActClose") : l.Kind == LockerKind.Explorer ? Loc.T("fdActExplorer") : Loc.T("fdActKeep"));
-            it.ForeColor = l.CanClose ? Theme.TextCol : Color.FromArgb(230, 160, 90);
+            it.ForeColor = l.CanClose ? Theme.TextCol : Theme.Caution;
             _lvFdLocks.Items.Add(it);
         }
         string s = scan.Lockers.Count == 0 ? Loc.T("fdNoLocks") : string.Format(Loc.T("fdLocks"), scan.Lockers.Count);
@@ -148,7 +148,7 @@ public partial class MainForm
                 if (kept.Count > 8) msg.AppendLine($"- ... (+{kept.Count - 8})");
             }
             msg.AppendLine().Append(Loc.T("fdPermanent"));
-            if (MessageBox.Show(msg.ToString(), Loc.T("fdDelete"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            if (FluentDialog.Show(msg.ToString(), Loc.T("fdDelete"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             { _lblFdStatus.Text = ""; return; }
 
             _lblFdStatus.Text = Loc.T("fdWorking");
@@ -171,14 +171,14 @@ public partial class MainForm
             string details = res.Errors.Count == 0 ? "" : "\n\n" + string.Join("\n", res.Errors.Take(5)) + (res.Errors.Count > 5 ? "\n..." : "");
             if (res.ScheduledForReboot > 0)
             {
-                if (MessageBox.Show(report + details + "\n\n" + Loc.T("fdRebootAsk"), Loc.T("fdDelete"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                if (FluentDialog.Show(report + details + "\n\n" + Loc.T("fdRebootAsk"), Loc.T("fdDelete"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 {
                     Logger.Log("Force delete: restarting to finish pending deletes");
                     Process.Start(new ProcessStartInfo("shutdown.exe", "/r /t 5") { UseShellExecute = false, CreateNoWindow = true });
                 }
             }
             else
-                MessageBox.Show(report + details, Loc.T("fdDelete"), MessageBoxButtons.OK, res.Failed > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+                FluentDialog.Show(report + details, Loc.T("fdDelete"), MessageBoxButtons.OK, res.Failed > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }
         finally { SetFdBusy(false); }
     }

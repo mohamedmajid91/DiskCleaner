@@ -16,8 +16,8 @@ public static class InputDialog
         };
         var lbl = new Label { Text = prompt, Location = new(16, 16), Size = new(368, 20), ForeColor = Theme.TextCol };
         var tb = new TextBox { Location = new(16, 42), Size = new(368, 26), UseSystemPasswordChar = password, Text = initial };
-        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Location = new(212, 100), Size = new(84, 30), FlatStyle = FlatStyle.Flat, BackColor = Theme.Accent, ForeColor = Color.White };
-        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new(300, 100), Size = new(84, 30), FlatStyle = FlatStyle.Flat, BackColor = Theme.Gray, ForeColor = Color.White };
+        var ok = new FluentButton { Text = "OK", DialogResult = DialogResult.OK, Location = new(212, 100), Size = new(84, 30), BackColor = Theme.Accent };
+        var cancel = new FluentButton { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new(300, 100), Size = new(84, 30), BackColor = Theme.Gray, ForeColor = Theme.TextCol };
         ok.FlatAppearance.BorderSize = 0; cancel.FlatAppearance.BorderSize = 0;
         f.Controls.AddRange(new Control[] { lbl, tb, ok, cancel });
         f.AcceptButton = ok; f.CancelButton = cancel;

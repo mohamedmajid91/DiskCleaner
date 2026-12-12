@@ -123,7 +123,7 @@ public partial class MainForm
     {
         var u = SelUser(); if (u == null) return;
         if (Blocked(UserAction.Delete, u)) return;
-        if (MessageBox.Show($"{Loc.T("confirmDelUser")}\n\n{u}", Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        if (FluentDialog.Show($"{Loc.T("confirmDelUser")}\n\n{u}", Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         try { UserManager.DeleteUser(u); _ = RefreshUsers(); } catch (Exception ex) { ShowErr(ex); }
     }
 
@@ -132,7 +132,7 @@ public partial class MainForm
         var u = SelUser(); if (u == null) return;
         var pwd = InputDialog.Show(this, Loc.T("resetPwd"), $"{Loc.T("promptPassword")} ({u})", password: true);
         if (pwd == null) return;
-        try { UserManager.SetPassword(u, pwd); MessageBox.Show(Loc.T("done"), Loc.T("resetPwd"), MessageBoxButtons.OK, MessageBoxIcon.Information); }
+        try { UserManager.SetPassword(u, pwd); FluentDialog.Show(Loc.T("done"), Loc.T("resetPwd"), MessageBoxButtons.OK, MessageBoxIcon.Information); }
         catch (Exception ex) { ShowErr(ex); }
     }
 
@@ -160,12 +160,12 @@ public partial class MainForm
     {
         var reason = UserManager.BlockReason(action, user, group);
         if (reason == null) return false;
-        MessageBox.Show($"{Loc.T(reason)}\n\n{user}", Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        FluentDialog.Show($"{Loc.T(reason)}\n\n{user}", Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
         return true;
     }
 
     private void ShowErr(Exception ex)
-    { Logger.Log($"Users op failed: {ex.Message}"); MessageBox.Show(ex.Message, Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Error); }
+    { Logger.Log($"Users op failed: {ex.Message}"); FluentDialog.Show(ex.Message, Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Error); }
 
     private void ApplyUsersLanguage()
     {

@@ -224,7 +224,7 @@ public partial class MainForm
             if (items.Count < 2) { foreach (var it in items) it.Remove(); continue; }
             shown++;
             wasted += _dupSize.GetValueOrDefault(g.Key) * (items.Count - 1);
-            var back = shown % 2 == 0 ? Color.FromArgb(52, 55, 61) : Theme.Panel;   // تمييز المجموعات بالتناوب
+            var back = shown % 2 == 0 ? Theme.Stripe : Theme.Panel;   // تمييز المجموعات بالتناوب
             foreach (var it in items) { it.SubItems[2].Text = items.Count.ToString(); it.BackColor = back; }
         }
         _lvDup.EndUpdate();
@@ -309,10 +309,10 @@ public partial class MainForm
                      + (unverified > 0 ? "\n\n" + string.Format(Loc.T("dupNotVerified"), unverified) : "");
         if (verified.Count == 0)
         {
-            MessageBox.Show(Loc.T("nothingToDelete") + notes, Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            FluentDialog.Show(Loc.T("nothingToDelete") + notes, Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        if (MessageBox.Show(string.Format(Loc.T("confirmDupDelete"), verified.Count, Theme.FormatSize(bytes)) + notes,
+        if (FluentDialog.Show(string.Format(Loc.T("confirmDupDelete"), verified.Count, Theme.FormatSize(bytes)) + notes,
                 Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
 
         int failed = 0;
@@ -333,7 +333,7 @@ public partial class MainForm
         TidyDupList();
         UpdateHeader();
         if (failed > 0)
-            MessageBox.Show(string.Format(Loc.T("deleteSomeFailed"), failed), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            FluentDialog.Show(string.Format(Loc.T("deleteSomeFailed"), failed), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     // حذف الملفات المحددة (عمود المسار = pathCol)
@@ -348,10 +348,10 @@ public partial class MainForm
         string notes = blocked > 0 ? "\n\n" + string.Format(Loc.T("blockedSys"), blocked) : "";
         if (selected.Count == 0)
         {
-            MessageBox.Show(Loc.T("nothingToDelete") + notes, Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            FluentDialog.Show(Loc.T("nothingToDelete") + notes, Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        if (MessageBox.Show(Loc.T("confirmDelete") + notes, Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        if (FluentDialog.Show(Loc.T("confirmDelete") + notes, Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         int failed = 0;
         foreach (ListViewItem it in selected)
         {
@@ -360,7 +360,7 @@ public partial class MainForm
         }
         UpdateHeader();
         if (failed > 0)
-            MessageBox.Show(string.Format(Loc.T("deleteSomeFailed"), failed), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            FluentDialog.Show(string.Format(Loc.T("deleteSomeFailed"), failed), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     // ============================ بدء التشغيل ============================
@@ -389,7 +389,7 @@ public partial class MainForm
             string state = s.Enabled ? Loc.T("enabled") : Loc.T("disabled");
             it.SubItems.Add(s.Suspicious ? $"{state} ({Loc.T("suspicious")})" : state);
             it.SubItems.Add(s.Scope); it.SubItems.Add(s.Command);
-            it.ForeColor = s.Suspicious ? Color.FromArgb(230, 130, 90) : (s.Enabled ? Theme.TextCol : Theme.Muted);
+            it.ForeColor = s.Suspicious ? Theme.Caution : (s.Enabled ? Theme.TextCol : Theme.Muted);
             _lvStartup.Items.Add(it);
         }
         _lvStartup.EndUpdate();
@@ -461,7 +461,7 @@ public partial class MainForm
     }
 
     private static void ShowProcProtected(string name) =>
-        MessageBox.Show(string.Format(Loc.T("procProtected"), name), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        FluentDialog.Show(string.Format(Loc.T("procProtected"), name), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
     private async void RefreshProc()
     {
@@ -483,7 +483,7 @@ public partial class MainForm
             it.SubItems.Add(p.Pid.ToString());
             it.AddSorted($"{p.Cpu}%", p.Cpu);
             it.AddSorted(Theme.FormatSize(p.Memory), p.Memory);
-            if (p.Cpu >= 25) it.ForeColor = Color.FromArgb(235, 150, 60);
+            if (p.Cpu >= 25) it.ForeColor = Theme.Caution;
             _lvProc.Items.Add(it);
         }
         _lvProc.EndUpdate();
@@ -511,7 +511,7 @@ public partial class MainForm
         if (blocked.Count > 0) ShowProcProtected(string.Join(", ", blocked.Distinct()));
         if (targets.Count == 0) return;
         string names = string.Join("\n", targets.Select(t => $"- {t.name} ({t.pid})"));
-        if (MessageBox.Show($"{Loc.T("confirmKill")}\n\n{names}", Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        if (FluentDialog.Show($"{Loc.T("confirmKill")}\n\n{names}", Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         foreach (var (pid, _) in targets) ProcessMonitor.Kill(pid);
         RefreshProc();
     }
@@ -519,18 +519,18 @@ public partial class MainForm
     // ============================ الجدولة ============================
     private void BuildScheduleTab(Panel tp)
     {
-        _lblSchedStatus = new Label { Font = Theme.Bold, ForeColor = Theme.AccentH, Location = new(16, 24), Size = new(700, 26) };
+        _lblSchedStatus = new Label { Font = Theme.Bold, ForeColor = Theme.Accent, Location = new(16, 24), Size = new(700, 26) };
         _lblSchedInfo = new Label { ForeColor = Theme.Muted, Location = new(16, 56), Size = new(700, 40) };
         _btnSchedOn  = MakeBtn(16, 110, 260, Theme.Accent, Theme.AccentH);
         _btnSchedOff = MakeBtn(288, 110, 260, Theme.Gray, Theme.GrayH);
         _btnSchedOn.Click  += (_, _) =>
         {
-            if (!Scheduler.Enable(App.ExePath)) MessageBox.Show(Loc.T("schedFail"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (!Scheduler.Enable(App.ExePath)) FluentDialog.Show(Loc.T("schedFail"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             RefreshSched();
         };
         _btnSchedOff.Click += (_, _) =>
         {
-            if (Scheduler.Exists() && !Scheduler.Disable()) MessageBox.Show(Loc.T("schedFail"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (Scheduler.Exists() && !Scheduler.Disable()) FluentDialog.Show(Loc.T("schedFail"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             RefreshSched();
         };
         tp.Controls.AddRange(new Control[] { _lblSchedStatus, _lblSchedInfo, _btnSchedOn, _btnSchedOff });
@@ -540,14 +540,14 @@ public partial class MainForm
     {
         bool on = Scheduler.Exists();
         _lblSchedStatus.Text = on ? Loc.T("schedOn") : Loc.T("schedOff");
-        _lblSchedStatus.ForeColor = on ? Theme.AccentH : Theme.Muted;
+        _lblSchedStatus.ForeColor = on ? Theme.Accent : Theme.Muted;
         _btnSchedOn.Enabled = !on; _btnSchedOff.Enabled = on;
     }
 
     // ============================ السجل ============================
     private void BuildHistoryTab(Panel tp)
     {
-        _lblTotalFreed = new Label { Font = Theme.Bold, ForeColor = Theme.AccentH, Location = new(4, 12), Size = new(500, 26) };
+        _lblTotalFreed = new Label { Font = Theme.Bold, ForeColor = Theme.Accent, Location = new(4, 12), Size = new(500, 26) };
         _btnClearHist = MakeBtn(570, 8, 158, Theme.Gray, Theme.GrayH); _btnClearHist.Size = new(158, 30); _btnClearHist.Anchor = TopRight;
         _lvHist = MakeList(4, 46, ListW, 556); StyleList(_lvHist);
         _hDate = _lvHist.Columns.Add("Date", 160); _hFreed = _lvHist.Columns.Add("Freed", 100); _hCats = _lvHist.Columns.Add("Items", 440);
@@ -555,7 +555,7 @@ public partial class MainForm
         _btnClearHist.Click += (_, _) =>
         {
             if (_lvHist.Items.Count == 0) return;
-            if (MessageBox.Show(Loc.T("confirmClearHist"), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (FluentDialog.Show(Loc.T("confirmClearHist"), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             try { if (File.Exists(App.HistoryFile)) File.Delete(App.HistoryFile); } catch { }
             _totalFreed = 0; RefreshHistory();
         };

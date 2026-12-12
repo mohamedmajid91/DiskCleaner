@@ -24,7 +24,8 @@ public partial class MainForm : Form
     // الهيكل الجديد
     private Panel _titleBar = null!, _sidebar = null!, _content = null!;
     private Label _titleLbl = null!, _credit = null!, _lblDevBy = null!;
-    private Button _btnMin = null!, _btnMax = null!, _btnClose = null!, _btnLang = null!;
+    private CaptionButton _btnMin = null!, _btnMax = null!, _btnClose = null!;
+    private Button _btnLang = null!;
     private LinkLabel _lnkUpdate = null!;
     private readonly List<(Button nav, Panel panel, string key)> _sections = new();
 
@@ -42,10 +43,16 @@ public partial class MainForm : Form
     private bool _cleanBusy;
 
     // اللوحة الرئيسية
-    private Label _cardDiskVal = null!, _cardRamVal = null!, _cardCpuVal = null!, _cardFreedVal = null!;
-    private Panel _cpuGraph = null!;
-    private Label _cpuInfoLbl = null!;
-    private Button _btnBoost = null!;
+    private Label _dashTitle = null!, _cpuInfoLbl = null!, _lblMemTitle = null!, _lblMemSub = null!,
+                  _lblJunkTitle = null!, _lblJunkVal = null!, _lblJunkSub = null!, _lblTools = null!;
+    private Card _hero = null!, _cpuCard = null!, _drivesCard = null!;
+    private RingGauge _ramRing = null!;
+    private IconBadge _junkBadge = null!;
+    private Button _btnBoost = null!, _btnDashRam = null!, _btnScan = null!, _btnDashClean = null!;
+    private readonly List<(ToolTile tile, string titleKey, string descKey)> _tools = new();
+    private int _heroSplit, _scanIndex, _scanCount;
+    private bool _scanning;
+    private readonly double _ramTotalGb = SystemInfo.TotalRamGb();
     private readonly List<int> _cpuHistory = new();
     private int _highLoadStreak;
     private string? _prevScheme;
@@ -61,7 +68,6 @@ public partial class MainForm : Form
 
     // القائمة الجانبية + اللوحة الرئيسية
     private Label _lblVer = null!;
-    private Panel _drivesPanel = null!;
     private List<DriveInfo> _drives = new();
     private DateTime _drivesAt = DateTime.MinValue;
     private double _totalFreed;
@@ -101,43 +107,40 @@ public partial class MainForm : Form
     private void BuildUi()
     {
         Text = "Disk & RAM Cleaner";
+        // إطار ويندوز الحقيقي (حواف تغيير الحجم، التثبيت على جانب الشاشة، التكبير بالسحب للأعلى)،
+        // بس بدون شريط العنوان مالته: WM_NCCALCSIZE يخلي منطقة البرنامج تبدأ من أعلى النافذة.
+        FormBorderStyle = FormBorderStyle.Sizable;
+        SizeGripStyle = SizeGripStyle.Hide;
         ClientSize = new Size(920, 660);
-        MinimumSize = new Size(860, 660);
+        MinimumSize = new Size(880, 680);
         StartPosition = FormStartPosition.CenterScreen;
-        FormBorderStyle = FormBorderStyle.None;
         BackColor = Theme.Dark; ForeColor = Theme.TextCol; Font = Theme.Main;
         try { Icon = Icon.ExtractAssociatedIcon(App.ExePath); } catch { }
 
         // ---- شريط العنوان المخصّص ----
-        _titleBar = new Panel { Location = new(0, 0), Size = new(920, 46), Dock = DockStyle.Top };
-        _titleBar.Paint += (_, e) =>
-        {
-            var r = _titleBar.ClientRectangle; if (r.Width <= 0) return;
-            using (var b = new SolidBrush(Theme.TitleBar)) e.Graphics.FillRectangle(b, r);
-            using (var a = new SolidBrush(Theme.Accent)) e.Graphics.FillRectangle(a, 0, r.Height - 2, r.Width, 2);
-        };
-        _titleBar.MouseDown += TitleDrag;
-        _titleBar.MouseDoubleClick += (_, _) => ToggleMaximize();
+        // اللوحة والنص يمرّرون الماوس للنافذة (CaptionPanel)، فالسحب والنقرتين يشتغلون مثل أي برنامج بويندوز
+        _titleBar = new CaptionPanel { Location = new(0, 0), Size = new(920, 46), Dock = DockStyle.Top, BackColor = Theme.TitleBar };
         Controls.Add(_titleBar);
 
         // UseMnemonic = false: بدونها علامة & تختفي ("Disk  RAM Cleaner")
-        _titleLbl = new Label { Text = "Disk & RAM Cleaner", Font = new Font("Segoe UI", 13F, FontStyle.Bold), UseMnemonic = false,
-            ForeColor = Color.White, BackColor = Color.Transparent, Location = new(16, 9), Size = new(360, 28) };
-        _titleLbl.MouseDown += TitleDrag;
+        _titleLbl = new CaptionLabel { Text = "Disk & RAM Cleaner", Font = new Font("Segoe UI", 9.5F), UseMnemonic = false,
+            ForeColor = Theme.TextCol, BackColor = Theme.TitleBar, Location = new(16, 13), AutoSize = true };
         _titleBar.Controls.Add(_titleLbl);
 
-        _btnClose = WinBtn("\u2715", Color.FromArgb(210, 70, 70));
-        _btnMax   = WinBtn("\u25A1", Theme.GrayH);
-        _btnMin   = WinBtn("\u2014", Theme.GrayH);
+        _btnClose = new CaptionButton(Fluent.IcClose, isClose: true);
+        _btnMax   = new CaptionButton(Fluent.IcMax, isClose: false);
+        _btnMin   = new CaptionButton(Fluent.IcMin, isClose: false);
+        foreach (var b in new[] { _btnClose, _btnMax, _btnMin }) b.Size = new(46, 46);
         _btnClose.Click += (_, _) => Close();
         _btnMax.Click   += (_, _) => ToggleMaximize();
         _btnMin.Click   += (_, _) => WindowState = FormWindowState.Minimized;
         _titleBar.Controls.AddRange(new Control[] { _btnMin, _btnMax, _btnClose });
         LayoutWinButtons();
         _titleBar.Resize += (_, _) => { LayoutWinButtons(); _titleBar.Invalidate(); };
+        SizeChanged += (_, _) => _btnMax.Glyph = WindowState == FormWindowState.Maximized ? Fluent.IcRestore : Fluent.IcMax;
 
         // ---- القائمة الجانبية ----
-        _sidebar = new Panel { Location = new(0, 46), Size = new(180, 614), Dock = DockStyle.Left, BackColor = Theme.Panel };
+        _sidebar = new Panel { Location = new(0, 46), Size = new(180, 614), Dock = DockStyle.Left, BackColor = Theme.Sidebar };
         Controls.Add(_sidebar);
 
         // ---- منطقة المحتوى ----
@@ -165,24 +168,24 @@ public partial class MainForm : Form
         BuildHistoryTab(_tpHistory);
 
         // أزرار التنقّل
-        AddNav("tabDashboard", _tpDashboard);
-        AddNav("tabClean",     _tpClean);
-        AddNav("tabLarge",     _tpLarge);
-        AddNav("tabDup",       _tpDup);
-        AddNav("tabForce",     _tpForce);
-        AddNav("tabUninstall", _tpUninstall);
-        AddNav("tabStartup",   _tpStartup);
-        AddNav("tabProc",      _tpProc);
-        AddNav("tabServices",  _tpServices);
-        AddNav("tabTasks",     _tpTasks);
-        AddNav("tabUsers",     _tpUsers);
-        AddNav("tabSchedule",  _tpSched);
-        AddNav("tabHistory",   _tpHistory);
+        AddNav("tabDashboard", _tpDashboard, Fluent.IcHome);
+        AddNav("tabClean",     _tpClean,     Fluent.IcBroom);
+        AddNav("tabLarge",     _tpLarge,     Fluent.IcBigFile);
+        AddNav("tabDup",       _tpDup,       Fluent.IcCopy);
+        AddNav("tabForce",     _tpForce,     Fluent.IcTrash);
+        AddNav("tabUninstall", _tpUninstall, Fluent.IcApps);
+        AddNav("tabStartup",   _tpStartup,   Fluent.IcGauge);
+        AddNav("tabProc",      _tpProc,      Fluent.IcPulse);
+        AddNav("tabServices",  _tpServices,  Fluent.IcGears);
+        AddNav("tabTasks",     _tpTasks,     Fluent.IcCalendar);
+        AddNav("tabUsers",     _tpUsers,     Fluent.IcPeople);
+        AddNav("tabSchedule",  _tpSched,     Fluent.IcClock);
+        AddNav("tabHistory",   _tpHistory,   Fluent.IcHistory);
 
         // أسفل القائمة: اللغة + التحديث + الإصدار (مواقعها تنحسب بـ LayoutSidebar حسب ارتفاع النافذة)
-        _btnLang = new Button { Size = new(150, 30), FlatStyle = FlatStyle.Flat,
-            BackColor = Theme.Gray, ForeColor = Theme.TextCol, Font = Theme.Main, Cursor = Cursors.Hand };
-        _btnLang.FlatAppearance.BorderSize = 0;
+        _btnLang = new FluentButton { Size = new(150, 30), BackColor = Theme.Gray, ForeColor = Theme.TextCol };
+        _btnLang.MouseEnter += (_, _) => _btnLang.BackColor = Theme.GrayH;
+        _btnLang.MouseLeave += (_, _) => _btnLang.BackColor = Theme.Gray;
         _btnLang.Click += (_, _) => { Loc.Lang = Loc.Lang == "ar" ? "en" : "ar"; ApplyLanguage(); SaveSettings(); };
         _sidebar.Controls.Add(_btnLang);
 
@@ -211,7 +214,7 @@ public partial class MainForm : Form
         {
             _cpuPct = SystemInfo.GetCpuUsage(); _cpuBar.Invalidate();
             _cpuHistory.Add(_cpuPct); if (_cpuHistory.Count > 120) _cpuHistory.RemoveAt(0);
-            if (_tpDashboard.Visible) { _cpuGraph.Invalidate(); RefreshDashboard(); }
+            if (_tpDashboard.Visible) { _cpuCard.Invalidate(); RefreshDashboard(); }
             if (_cpuPct >= 90) { _highLoadStreak++; if (_highLoadStreak == 6 && !Visible) _tray.ShowBalloonTip(2500, "Disk & RAM Cleaner", $"{Loc.T("cpuHigh")} ({_cpuPct}%)", ToolTipIcon.Warning); }
             else _highLoadStreak = 0;
         };
@@ -235,14 +238,10 @@ public partial class MainForm : Form
         return p;
     }
 
-    private void AddNav(string key, Panel panel)
+    private void AddNav(string key, Panel panel, string glyph)
     {
         int idx = _sections.Count;
-        var b = new Button { Size = new(180, 33), FlatStyle = FlatStyle.Flat, UseMnemonic = false,   // "Users & Groups"
-            BackColor = Theme.Panel, ForeColor = Theme.Muted, Font = Theme.Main, Cursor = Cursors.Hand,
-            TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(18, 0, 0, 0) };
-        b.FlatAppearance.BorderSize = 0;
-        b.FlatAppearance.MouseOverBackColor = Theme.GrayH;
+        var b = new NavButton { Size = new(180, 33), BackColor = Theme.Sidebar, ForeColor = Theme.TextCol, Glyph = glyph };
         int captured = idx;
         b.Click += (_, _) => ShowSection(captured);
         _sidebar.Controls.Add(b);
@@ -278,8 +277,7 @@ public partial class MainForm : Form
         {
             bool on = i == index;
             _sections[i].panel.Visible = on;
-            _sections[i].nav.BackColor = on ? Theme.Accent : Theme.Panel;
-            _sections[i].nav.ForeColor = on ? Color.White : Theme.Muted;
+            if (_sections[i].nav is NavButton nb) nb.Selected = on;
         }
         if (index < 0 || index >= _sections.Count) return;
         var panel = _sections[index].panel;
@@ -299,14 +297,6 @@ public partial class MainForm : Form
         }
     }
 
-    private Button WinBtn(string text, Color hover)
-    {
-        var b = new Button { Size = new(46, 46), Text = text, FlatStyle = FlatStyle.Flat, BackColor = Color.Transparent,
-            ForeColor = Color.White, Font = new Font("Segoe UI", 11F), Cursor = Cursors.Hand };
-        b.FlatAppearance.BorderSize = 0;
-        b.FlatAppearance.MouseOverBackColor = hover;
-        return b;
-    }
     private void LayoutWinButtons()
     {
         int w = _titleBar.ClientSize.Width;
@@ -314,120 +304,271 @@ public partial class MainForm : Form
         _btnMax.Location = new(w - 92, 0);
         _btnMin.Location = new(w - 138, 0);
     }
-    private void TitleDrag(object? s, MouseEventArgs e)
+    private void ToggleMaximize() =>
+        WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+
+    // ===================== إطار النافذة =====================
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] private struct NCCALCSIZE_PARAMS { public RECT r0, r1, r2; public IntPtr pos; }
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool IsZoomed(IntPtr hWnd);
+    [LibraryImport("user32.dll")] private static partial uint GetDpiForWindow(IntPtr hWnd);
+    [LibraryImport("user32.dll")] private static partial int GetSystemMetricsForDpi(int index, uint dpi);
+    [LibraryImport("dwmapi.dll")] private static partial int DwmSetWindowAttribute(IntPtr hWnd, int attr, ref int value, int size);
+
+    /// <summary>سُمك حافة تغيير الحجم (تتغيّر حسب تكبير الشاشة).</summary>
+    private int ResizeBorder()
     {
-        if (e.Button != MouseButtons.Left) return;
-        ReleaseCapture();
-        SendMessageW(Handle, 0xA1, (IntPtr)0x2, IntPtr.Zero); // WM_NCLBUTTONDOWN, HTCAPTION
-    }
-    private void ToggleMaximize()
-    {
-        if (WindowState == FormWindowState.Normal) { MaximizedBounds = Screen.FromHandle(Handle).WorkingArea; WindowState = FormWindowState.Maximized; }
-        else WindowState = FormWindowState.Normal;
+        try { uint dpi = GetDpiForWindow(Handle); return GetSystemMetricsForDpi(33, dpi) + GetSystemMetricsForDpi(92, dpi); } // SM_CYSIZEFRAME + SM_CXPADDEDBORDER
+        catch { return 8; }
     }
 
-    // تغيير الحجم من الحواف (نافذة بلا إطار)
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        // ويندوز 11: حد النافذة غامق وزوايا مدوّرة مثل باقي البرامج (ويندوز 10 يتجاهلها)
+        try
+        {
+            int on = 1, round = 2;
+            DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int));     // DWMWA_USE_IMMERSIVE_DARK_MODE
+            DwmSetWindowAttribute(Handle, 33, ref round, sizeof(int));  // DWMWA_WINDOW_CORNER_PREFERENCE = ROUND
+        }
+        catch { }
+    }
+
     protected override void WndProc(ref Message m)
     {
-        const int WM_NCHITTEST = 0x84;
-        if (m.Msg == WM_NCHITTEST && WindowState == FormWindowState.Normal)
+        const int WM_NCCALCSIZE = 0x83, WM_NCHITTEST = 0x84;
+        if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
+        {
+            // ويندوز يحسب الحواف (اليمين واليسار والأسفل تبقى حواف تغيير حجم غير مرئية)،
+            // ونرجّع الأعلى مثل ما كان حتى يختفي شريط عنوان ويندوز. بالتكبير الكامل النافذة تطلع
+            // برة الشاشة بسُمك الحافة، فننزّل الأعلى بنفس المقدار حتى ما ينقص شريطنا.
+            var p = Marshal.PtrToStructure<NCCALCSIZE_PARAMS>(m.LParam);
+            int top = p.r0.Top;
+            base.WndProc(ref m);
+            p = Marshal.PtrToStructure<NCCALCSIZE_PARAMS>(m.LParam);
+            p.r0.Top = top + (IsZoomed(Handle) ? ResizeBorder() : 0);
+            Marshal.StructureToPtr(p, m.LParam, false);
+            m.Result = IntPtr.Zero;
+            return;
+        }
+        if (m.Msg == WM_NCHITTEST)
         {
             base.WndProc(ref m);
-            int x = (short)(m.LParam.ToInt64() & 0xFFFF);
-            int y = (short)((m.LParam.ToInt64() >> 16) & 0xFFFF);
-            var p = PointToClient(new Point(x, y));
-            const int g = 6; int w = ClientSize.Width, h = ClientSize.Height;
-            bool l = p.X <= g, r = p.X >= w - g, t = p.Y <= g, bo = p.Y >= h - g;
-            if (t && l) m.Result = (IntPtr)13; else if (t && r) m.Result = (IntPtr)14;
-            else if (bo && l) m.Result = (IntPtr)16; else if (bo && r) m.Result = (IntPtr)17;
-            else if (l) m.Result = (IntPtr)10; else if (r) m.Result = (IntPtr)11;
-            else if (t) m.Result = (IntPtr)12; else if (bo) m.Result = (IntPtr)15;
+            const int HTCLIENT = 1, HTCAPTION = 2, HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14;
+            var pt = PointToClient(new Point((short)(m.LParam.ToInt64() & 0xFFFF), (short)((m.LParam.ToInt64() >> 16) & 0xFFFF)));
+            if (pt.Y < 0 || pt.X < 0 || pt.X >= ClientSize.Width || pt.Y >= ClientSize.Height) return;   // الحواف الخارجية: جواب ويندوز نفسه
+            int edge = IsZoomed(Handle) ? 0 : ResizeBorder();
+            if (pt.Y < edge)
+                m.Result = (IntPtr)(pt.X < edge * 2 ? HTTOPLEFT : pt.X >= ClientSize.Width - edge * 2 ? HTTOPRIGHT : HTTOP);
+            else if (pt.Y < _titleBar.Height)
+                m.Result = (IntPtr)HTCAPTION;
+            else
+                m.Result = (IntPtr)HTCLIENT;
             return;
         }
         base.WndProc(ref m);
     }
 
     // ===================== اللوحة الرئيسية =====================
+    // مستوحاة من فكرة "PC Manager": بطاقة رئيسية بيها حالة الذاكرة والملفات غير الضرورية مع أزرارها،
+    // تحتها المعالج والأقراص، وبالأسفل الأدوات كبطاقات تفتح أقسامها.
     private void BuildDashboard(Panel tp)
     {
-        var head = new Label { Text = "", Font = new Font("Segoe UI", 16F, FontStyle.Bold), ForeColor = Theme.TextCol, UseMnemonic = false,
-            Location = new(4, 4), Size = new(600, 34), Name = "dashHead" };
-        tp.Controls.Add(head);
+        _dashTitle = new Label { Font = Theme.PageTitle, ForeColor = Theme.TextCol, UseMnemonic = false };
+        _cpuInfoLbl = new Label { ForeColor = Theme.Muted, Font = Theme.Small, AutoEllipsis = true, UseMnemonic = false };
+        tp.Controls.AddRange(new Control[] { _dashTitle, _cpuInfoLbl });
 
-        _cardDiskVal  = AddCard(tp, 4, 52, Theme.Accent, "cardDisk", out _);
-        _cardRamVal   = AddCard(tp, 250, 52, Color.FromArgb(45,140,110), "cardRam", out _);
-        _cardCpuVal   = AddCard(tp, 4, 168, Color.FromArgb(84,158,168), "cardCpu", out _);
-        _cardFreedVal = AddCard(tp, 250, 168, Color.FromArgb(205,160,60), "cardFreed", out _);
-
-        // رسم بياني حيّ للمعالج
-        _cpuGraph = new Panel { Location = new(500, 52), Size = new(232, 220), BackColor = Theme.Panel };
-        _cpuGraph.Paint += CpuGraph_Paint;
-        _cpuGraph.Resize += (_, _) => _cpuGraph.Invalidate();
-        tp.Controls.Add(_cpuGraph);
-
-        _cpuInfoLbl = new Label { ForeColor = Theme.Muted, Font = Theme.Main, Location = new(4, 284), Size = new(728, 22) };
-        tp.Controls.Add(_cpuInfoLbl);
-
-        _btnBoost = MakeBtn(4, 316, 300, Color.FromArgb(45,140,110), Color.FromArgb(56,160,126)); _btnBoost.Name = "dashBoost";
+        _hero = new Card();
+        _hero.Paint += (_, e) => { using var pen = new Pen(Theme.Stroke); e.Graphics.DrawLine(pen, _heroSplit, 22, _heroSplit, _hero.Height - 22); };
+        _ramRing = new RingGauge();
+        _lblMemTitle = HeroLabel(Theme.Bold, Theme.TextCol);
+        _lblMemSub = HeroLabel(Theme.Main, Theme.Muted);
+        _btnBoost = MakeBtn(0, 0, 120, Theme.Accent, Theme.AccentH);
         _btnBoost.Click += async (_, _) => await RunBoost();
-        var bRam = MakeBtn(312, 316, 200, Theme.Purple, Theme.PurpleH); bRam.Name = "dashRam";
-        bRam.Click += async (_, _) => await RunFreeRam();
-        var bClean = MakeBtn(520, 316, 210, Theme.Accent, Theme.AccentH); bClean.Name = "dashClean";
-        bClean.Click += (_, _) => ShowSection(1);
-        tp.Controls.AddRange(new Control[] { _btnBoost, bRam, bClean });
+        _btnDashRam = MakeBtn(0, 0, 136, Theme.Gray, Theme.GrayH);
+        _btnDashRam.Click += async (_, _) => await RunFreeRam();
+        _junkBadge = new IconBadge(Fluent.IcBroom);
+        _lblJunkTitle = HeroLabel(Theme.Bold, Theme.TextCol);
+        _lblJunkVal = HeroLabel(new Font("Segoe UI Semibold", 16F), Theme.TextCol);
+        _lblJunkSub = HeroLabel(Theme.Small, Theme.Muted);
+        _btnScan = MakeBtn(0, 0, 100, Theme.Gray, Theme.GrayH);
+        _btnScan.Click += async (_, _) => await RunAnalyze();
+        _btnDashClean = MakeBtn(0, 0, 110, Theme.Accent, Theme.AccentH);
+        _btnDashClean.Click += async (_, _) => await RunClean();
+        _hero.Controls.AddRange(new Control[] { _ramRing, _lblMemTitle, _lblMemSub, _btnBoost, _btnDashRam,
+                                                _junkBadge, _lblJunkTitle, _lblJunkVal, _lblJunkSub, _btnScan, _btnDashClean });
+        tp.Controls.Add(_hero);
 
-        // الأقراص: المساحة المستخدمة لكل قرص (كانت المساحة تحت فارغة)
-        _drivesPanel = new Panel { Location = new(4, 372), Size = new(728, 230), BackColor = Theme.Panel,
-            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
-        _drivesPanel.Paint += DrivesPanel_Paint;
-        _drivesPanel.Resize += (_, _) => _drivesPanel.Invalidate();
-        tp.Controls.Add(_drivesPanel);
+        _cpuCard = new Card();
+        _cpuCard.Paint += CpuCard_Paint;
+        _drivesCard = new Card();
+        _drivesCard.Paint += DrivesCard_Paint;
+        _lblTools = new Label { Font = Theme.Bold, ForeColor = Theme.TextCol };
+        tp.Controls.AddRange(new Control[] { _cpuCard, _drivesCard, _lblTools });
+
+        AddTool(tp, Fluent.IcBigFile, "tabLarge", "descLarge", _tpLarge);
+        AddTool(tp, Fluent.IcCopy, "tabDup", "descDup", _tpDup);
+        AddTool(tp, Fluent.IcGauge, "tabStartup", "descStartup", _tpStartup);
+        AddTool(tp, Fluent.IcApps, "tabUninstall", "descUninstall", _tpUninstall);
+        AddTool(tp, Fluent.IcPulse, "tabProc", "descProc", _tpProc);
+        AddTool(tp, Fluent.IcTrash, "tabForce", "descForce", _tpForce);
+
+        tp.Resize += (_, _) => LayoutDashboard();
+        LayoutDashboard();
     }
 
-    private void DrivesPanel_Paint(object? sender, PaintEventArgs e)
-    {
-        // الرسم داخل اللوحة ما ينعكس تلقائياً بالعربي، فنعكسه هنا: الاسم يمين، المعلومات يسار، والشريط يتعبّى من اليمين
-        var g = e.Graphics; int w = _drivesPanel.ClientSize.Width;
-        if (w <= 0) return;
-        bool rtl = Loc.IsRtl;
-        using var title = new Font("Segoe UI", 9F, FontStyle.Bold);
-        using var small = new Font("Segoe UI", 9F);
-        var start = TextFlags(TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-        var end   = TextFlags(TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis, alignEnd: true);
-        TextRenderer.DrawText(g, Loc.T("drives"), title, new Rectangle(14, 8, w - 28, 22), Theme.Muted, start);
+    private static Label HeroLabel(Font font, Color color) =>
+        new() { Font = font, ForeColor = color, BackColor = Theme.Panel, AutoEllipsis = true, UseMnemonic = false };
 
-        int y = 38;
+    private void AddTool(Panel tp, string glyph, string titleKey, string descKey, Panel target)
+    {
+        var tile = new ToolTile(glyph);
+        tile.Click += (_, _) => ShowSection(_sections.FindIndex(s => s.panel == target));
+        tp.Controls.Add(tile);
+        _tools.Add((tile, titleKey, descKey));
+    }
+
+    /// <summary>
+    /// يرتّب اللوحة الرئيسية حسب حجمها. العناصر داخل الأقسام ما تنعكس تلقائياً بالعربي،
+    /// فنعكس مواقعها هنا (M) حتى تبدأ من اليمين.
+    /// </summary>
+    private void LayoutDashboard()
+    {
+        var tp = _tpDashboard;
+        if (_hero == null || tp.ClientSize.Width < 300) return;
+        bool rtl = Loc.IsRtl;
+        // بالشاشات العريضة ما نمدّ البطاقات للآخر (مثل إعدادات ويندوز): عرض أقصى للمحتوى
+        int cw = tp.ClientSize.Width, W = Math.Min(cw - 12, 1180), H = tp.ClientSize.Height;
+        Rectangle M(int x, int y, int w, int h, int width) => new(rtl ? width - x - w : x, y, w, h);
+
+        _dashTitle.Bounds = M(4, 0, W, 38, cw);
+        _cpuInfoLbl.Bounds = M(4, 38, W, 20, cw);
+
+        // البطاقة الرئيسية
+        const int heroH = 164;
+        _hero.Bounds = M(4, 70, W, heroH, cw);
+        _heroSplit = (int)(W * 0.6);
+        int ring = 108, ry = (heroH - ring) / 2, tx = 20 + ring + 22, sideW = _heroSplit - tx - 16;
+        _ramRing.Bounds     = M(20, ry, ring, ring, W);
+        _lblMemTitle.Bounds = M(tx, 30, sideW, 24, W);
+        _lblMemSub.Bounds   = M(tx, 56, sideW, 22, W);
+        int bw1 = Math.Min(120, (sideW - 8) / 2), bw2 = Math.Min(140, sideW - bw1 - 8);
+        _btnBoost.Bounds    = M(tx, 102, bw1, 34, W);
+        _btnDashRam.Bounds  = M(tx + bw1 + 8, 102, bw2, 34, W);
+        if (rtl) _heroSplit = W - _heroSplit;
+
+        int jx = (int)(W * 0.6) + 22, jw = W - jx - 18, badge = 44, jt = jx + badge + 14;
+        _junkBadge.Bounds    = M(jx, 28, badge, badge, W);
+        _lblJunkTitle.Bounds = M(jt, 24, jw - badge - 14, 22, W);
+        _lblJunkVal.Bounds   = M(jt, 46, jw - badge - 14, 32, W);
+        _lblJunkSub.Bounds   = M(jx, 80, jw, 18, W);
+        int sw = Math.Min(100, (jw - 8) / 2), cwBtn = Math.Min(120, jw - sw - 8);
+        _btnScan.Bounds      = M(jx, 102, sw, 34, W);
+        _btnDashClean.Bounds = M(jx + sw + 8, 102, cwBtn, 34, W);
+
+        // المعالج والأقراص: ياخذون المساحة الزايدة إذا النافذة أطول
+        int toolsH = 24 + 6 + 2 * 62 + 10;
+        int rowY = 70 + heroH + 12, rowH = Math.Clamp(H - 10 - rowY - 18 - toolsH, 120, 280);
+        int half = (W - 12) / 2;
+        _cpuCard.Bounds    = M(4, rowY, half, rowH, cw);
+        _drivesCard.Bounds = M(4 + half + 12, rowY, W - half - 12, rowH, cw);
+
+        int ty = rowY + rowH + 18;
+        _lblTools.Bounds = M(4, ty, W, 24, cw);
+        int tileW = (W - 20) / 3;
+        for (int i = 0; i < _tools.Count; i++)
+        {
+            int col = i % 3, row = i / 3;
+            int x = 4 + col * (tileW + 10), w = col == 2 ? W - 2 * (tileW + 10) : tileW;
+            _tools[i].tile.Bounds = M(x, ty + 30 + row * 72, w, 62, cw);
+        }
+        _hero.Invalidate(); _cpuCard.Invalidate(); _drivesCard.Invalidate();
+    }
+
+    private void CpuCard_Paint(object? sender, PaintEventArgs e)
+    {
+        var g = e.Graphics; int w = _cpuCard.Width, h = _cpuCard.Height;
+        if (w <= 40 || h <= 60) return;
+        bool rtl = Loc.IsRtl;
+        var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        Rectangle R(int x, int y, int rw, int rh) => new(rtl ? w - x - rw : x, y, rw, rh);
+        TextRenderer.DrawText(g, Loc.T("cpuHistory"), Theme.Semi, R(16, 12, w - 120, 24), Theme.TextCol, Fluent.Start(flags));
+        using (var big = new Font("Segoe UI Semibold", 14F))
+            TextRenderer.DrawText(g, Theme.Ltr($"{_cpuPct}%"), big, R(w - 100, 8, 84, 30), RingGauge.LevelColor(_cpuPct), Fluent.End(flags));
+
+        var area = new Rectangle(16, 46, w - 32, h - 60);
+        using (var grid = new Pen(Theme.Track) { DashStyle = DashStyle.Dot })
+            for (int i = 0; i <= 2; i++) { int gy = area.Top + area.Height * i / 2; g.DrawLine(grid, area.Left, gy, area.Right, gy); }
+
+        // آخر 60 قراءة (دقيقة ونص). بالعربي الأحدث على اليسار مثل باقي الأشرطة المعكوسة
+        const int N = 60;
+        int n = Math.Min(N, _cpuHistory.Count);
+        if (n < 2) return;
+        var pts = new PointF[n];
+        float step = (float)area.Width / (N - 1);
+        for (int i = 0; i < n; i++)
+        {
+            int v = _cpuHistory[_cpuHistory.Count - n + i];
+            float fromEnd = (n - 1 - i) * step;
+            float x = rtl ? area.Left + fromEnd : area.Right - fromEnd;
+            pts[i] = new PointF(x, area.Bottom - v / 100f * area.Height);
+        }
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var path = new GraphicsPath())
+        {
+            path.AddLines(pts);
+            path.AddLine(pts[^1].X, pts[^1].Y, pts[^1].X, area.Bottom);
+            path.AddLine(pts[^1].X, area.Bottom, pts[0].X, area.Bottom);
+            path.CloseFigure();
+            using var fill = new LinearGradientBrush(new Rectangle(area.Left, area.Top - 1, area.Width, area.Height + 2),
+                Color.FromArgb(90, Theme.Accent), Color.FromArgb(0, Theme.Accent), LinearGradientMode.Vertical);
+            g.FillPath(fill, path);
+        }
+        using var pen = new Pen(Theme.Accent, 2f) { LineJoin = LineJoin.Round };
+        g.DrawLines(pen, pts);
+    }
+
+    private void DrivesCard_Paint(object? sender, PaintEventArgs e)
+    {
+        // الرسم داخل البطاقة ما ينعكس تلقائياً بالعربي، فنعكسه هنا: الاسم يمين، المعلومات يسار، والشريط يتعبّى من اليمين
+        var g = e.Graphics; int w = _drivesCard.Width, h = _drivesCard.Height;
+        if (w <= 40) return;
+        bool rtl = Loc.IsRtl;
+        var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        Rectangle R(int x, int y, int rw, int rh) => new(rtl ? w - x - rw : x, y, rw, rh);
+        TextRenderer.DrawText(g, Loc.T("drives"), Theme.Semi, R(16, 12, w / 2 - 16, 24), Theme.TextCol, Fluent.Start(flags));
+        string freed = string.Format(Loc.T("freedSoFar"), Theme.Gb(_totalFreed, "N1"));
+        TextRenderer.DrawText(g, freed, Theme.Small, R(w / 2, 12, w / 2 - 16, 24), Theme.Muted, Fluent.End(flags));
+
+        int y = 48;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
         foreach (var d in _drives)
         {
+            if (y + 30 > h - 6) break;
             long total, free; string label;
             try { total = d.TotalSize; free = d.AvailableFreeSpace; label = string.IsNullOrWhiteSpace(d.VolumeLabel) ? d.Name : $"{d.Name}  {d.VolumeLabel}"; }
             catch { continue; }
             if (total <= 0) continue;
             double used = 1.0 - (double)free / total;
             string info = string.Format(Loc.T("freeOf"), Theme.FormatSize(free), Theme.FormatSize(total));
-            var nameRect = new Rectangle(rtl ? w / 2 : 14, y, w / 2 - 14, 20);
-            var infoRect = new Rectangle(rtl ? 14 : w / 2, y, w / 2 - 14, 20);
-            TextRenderer.DrawText(g, Theme.Ltr(label), small, nameRect, Theme.TextCol, start);
-            TextRenderer.DrawText(g, info, small, infoRect, Theme.Muted, end);
-            var bar = new Rectangle(14, y + 22, w - 28, 8);
-            using (var bg = new SolidBrush(Theme.Gray)) g.FillRectangle(bg, bar);
-            var col = used < 0.75 ? Theme.Accent : used < 0.9 ? Color.FromArgb(230, 160, 40) : Color.FromArgb(215, 70, 70);
-            int fw = (int)(bar.Width * used);
-            using (var fb = new SolidBrush(col)) g.FillRectangle(fb, rtl ? bar.Right - fw : bar.Left, bar.Top, fw, bar.Height);
-            y += 44;
-            if (y > _drivesPanel.ClientSize.Height - 30) break;
+            int nameW = Math.Min(110, (w - 32) / 3);
+            var nameRect = R(16, y, nameW, 18);
+            var infoRect = R(16 + nameW + 8, y, w - 32 - nameW - 8, 18);
+            TextRenderer.DrawText(g, Theme.Ltr(label), Theme.Small, nameRect, Theme.TextCol, Fluent.Start(flags));
+            TextRenderer.DrawText(g, info, Theme.Small, infoRect, Theme.Muted, Fluent.End(flags));
+            var bar = new RectangleF(16, y + 22, w - 32, 6);
+            using (var bg = new SolidBrush(Theme.Track)) using (var tp = Fluent.Round(bar, 3)) g.FillPath(bg, tp);
+            float fw = (float)(bar.Width * used);
+            if (fw >= 6)
+            {
+                var col = used < 0.75 ? Theme.Accent : used < 0.9 ? Theme.Caution : Theme.Danger;
+                using var fb = new SolidBrush(col);
+                using var fp = Fluent.Round(new RectangleF(rtl ? bar.Right - fw : bar.Left, bar.Top, fw, bar.Height), 3);
+                g.FillPath(fb, fp);
+            }
+            y += 40;
         }
-    }
-
-    private Label AddCard(Panel parent, int x, int y, Color accent, string titleName, out Label title)
-    {
-        var card = new Panel { Location = new(x, y), Size = new(236, 104), BackColor = Theme.Panel };
-        var strip = new Panel { Location = new(0, 0), Size = new(5, 104), BackColor = accent };
-        title = new Label { Name = titleName, ForeColor = Theme.Muted, Font = Theme.Main, Location = new(18, 16), Size = new(210, 22) };
-        var val = new Label { ForeColor = Theme.TextCol, Font = new Font("Segoe UI", 22F, FontStyle.Bold), Location = new(16, 44), Size = new(214, 44) };
-        card.Controls.AddRange(new Control[] { strip, title, val });
-        parent.Controls.Add(card);
-        return val;
     }
 
     /// <summary>
@@ -442,38 +583,45 @@ public partial class MainForm : Form
 
     private void RefreshDashboard()
     {
-        _cardDiskVal.Text = Theme.Gb(SystemInfo.GetFreeGB());
-        var r = SystemInfo.GetRam();
-        _cardRamVal.Text = $"{r.usedPct}%";
-        _cardCpuVal.Text = $"{_cpuPct}%";
-        _cardFreedVal.Text = Theme.Gb(_totalFreed, "N1");
+        var (pct, freeGb) = SystemInfo.GetRam();
+        _ramRing.Value = pct;
+        _lblMemSub.Text = string.Format(Loc.T("memOf"), Theme.Gb(Math.Max(0, _ramTotalGb - freeGb), "0.#"), Theme.Gb(_ramTotalGb, "0.#"));
         var up = SystemInfo.Uptime();
         string upText = up.TotalDays >= 1 ? $"{(int)up.TotalDays}{Loc.T("dayShort")} {up.Hours}{Loc.T("hourShort")}" : $"{up.Hours}{Loc.T("hourShort")} {up.Minutes}{Loc.T("minShort")}";
         // الأجزاء الإنجليزية محمية باتجاه يسار-يمين حتى ما تتلخبط الجملة بالعربي
         _cpuInfoLbl.Text = $"{Theme.Ltr(_cpuName)}  ·  {Theme.Rtl($"{Environment.ProcessorCount} {Loc.T("cores")}")}  ·  {Theme.Ltr(_winName)}  ·  {Theme.Rtl($"{Loc.T("uptime")} {upText}")}";
+        UpdateJunkCard();
 
         // الأقراص كل 30 ثانية بس (قراءتها أبطأ من الرام/المعالج)
         if ((DateTime.Now - _drivesAt).TotalSeconds >= 30)
         {
             _drivesAt = DateTime.Now;
             _drives = SystemInfo.FixedDrives().ToList();
-            _drivesPanel.Invalidate();
+            _drivesCard.Invalidate();
         }
     }
 
-    private void CpuGraph_Paint(object? sender, PaintEventArgs e)
+    /// <summary>قسم الملفات غير الضرورية بالبطاقة الرئيسية: يعرض نتيجة آخر تحليل (نفس تبويب التنظيف).</summary>
+    private void UpdateJunkCard()
     {
-        var g = e.Graphics; int w = _cpuGraph.ClientSize.Width, h = _cpuGraph.ClientSize.Height;
-        if (w <= 0 || h <= 0) return;
-        using (var bg = new SolidBrush(Theme.Panel)) g.FillRectangle(bg, 0, 0, w, h);
-        using (var grid = new Pen(Color.FromArgb(60, 64, 72))) for (int i = 1; i < 4; i++) { int gy = h * i / 4; g.DrawLine(grid, 0, gy, w, gy); }
-        using (var f = new Font("Segoe UI", 8F, FontStyle.Bold))
-            TextRenderer.DrawText(g, $"{Loc.T("cpuHistory")}  {Theme.Ltr($"{_cpuPct}%")}", f, new Rectangle(6, 4, w - 12, 18), Theme.Muted, TextFlags(TextFormatFlags.VerticalCenter));
-        if (_cpuHistory.Count < 2) return;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        int n = _cpuHistory.Count; var pts = new PointF[n];
-        for (int i = 0; i < n; i++) { float x = (float)i / (n - 1) * (w - 4) + 2; float y = h - 2 - (_cpuHistory[i] / 100f * (h - 26)); pts[i] = new PointF(x, y); }
-        using var pen = new Pen(Theme.Accent, 2f); g.DrawLines(pen, pts);
+        if (_lblJunkVal == null) return;
+        if (_scanning)
+        {
+            _lblJunkVal.Text = Theme.FormatSize(_cats.Where(c => !_catUnchecked.Contains(c.Key)).Sum(c => _sizes.GetValueOrDefault(c.Key)));
+            _lblJunkSub.Text = string.Format(Loc.T("junkScanning"), _scanIndex, _scanCount);
+        }
+        else if (_analyzed)
+        {
+            long sel = _cats.Where(c => !_catUnchecked.Contains(c.Key)).Sum(c => _sizes.GetValueOrDefault(c.Key));
+            _lblJunkVal.Text = Theme.FormatSize(sel);
+            _lblJunkSub.Text = sel > 0 ? Loc.T("junkReady") : Loc.T("junkNone");
+        }
+        else
+        {
+            _lblJunkVal.Text = Loc.T("junkNotScanned");
+            _lblJunkSub.Text = Loc.T("junkHint");
+        }
+        _btnScan.Enabled = _btnDashClean.Enabled = !_cleanBusy;
     }
 
     // ===================== تبويب التنظيف =====================
@@ -518,7 +666,7 @@ public partial class MainForm : Form
             if (changed && !_loadingSettings) SaveSettings();
         };
 
-        _total = new Label { Font = Theme.Bold, ForeColor = Theme.AccentH, Location = new(4, 296), Size = new(724, 22),
+        _total = new Label { Font = Theme.Bold, ForeColor = Theme.Accent, Location = new(4, 296), Size = new(724, 22),
             Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
         tp.Controls.Add(_total);
 
@@ -554,9 +702,7 @@ public partial class MainForm : Form
     // ===================== أدوات مشتركة =====================
     private Button MakeBtn(int x, int y, int w, Color baseCol, Color hover)
     {
-        var b = new Button { Size = new(w, 42), Location = new(x, y), FlatStyle = FlatStyle.Flat, BackColor = baseCol,
-            ForeColor = Color.White, Font = Theme.Bold, Cursor = Cursors.Hand };
-        b.FlatAppearance.BorderSize = 0;
+        var b = new FluentButton { Size = new(w, 42), Location = new(x, y), BackColor = baseCol, ForeColor = Theme.TextCol };
         b.MouseEnter += (_, _) => b.BackColor = hover;
         b.MouseLeave += (_, _) => b.BackColor = baseCol;
         return b;
@@ -587,18 +733,36 @@ public partial class MainForm : Form
     private void ShowApp() { Show(); WindowState = FormWindowState.Normal; Activate(); }
 
     // ===================== الرسوم =====================
-    private void RamBar_Paint(object? sender, PaintEventArgs e) => DrawBar(e, _ramBar, _ramPct, "RAM", _ramPct < 70 ? Color.FromArgb(0,180,120) : _ramPct < 88 ? Color.FromArgb(230,160,40) : Color.FromArgb(215,70,70));
-    private void CpuBar_Paint(object? sender, PaintEventArgs e) => DrawBar(e, _cpuBar, _cpuPct, "CPU", _cpuPct < 60 ? Color.FromArgb(0,170,200) : _cpuPct < 85 ? Color.FromArgb(230,160,40) : Color.FromArgb(215,70,70));
+    private void RamBar_Paint(object? sender, PaintEventArgs e) => DrawBar(e, _ramBar, _ramPct, "RAM", _ramPct < 70 ? Theme.Accent : _ramPct < 88 ? Theme.Caution : Theme.Danger);
+    private void CpuBar_Paint(object? sender, PaintEventArgs e) => DrawBar(e, _cpuBar, _cpuPct, "CPU", _cpuPct < 60 ? Theme.Accent : _cpuPct < 85 ? Theme.Caution : Theme.Danger);
+    /// <summary>شريط نسبة مدوّر (الرام/المعالج بتبويب التنظيف). بالعربي يتعبّى من اليمين.</summary>
     private static void DrawBar(PaintEventArgs e, Panel bar, int pct, string label, Color col)
     {
         int w = bar.ClientSize.Width, h = bar.ClientSize.Height; if (w <= 0 || h <= 0) return;
         var g = e.Graphics;
-        using (var bg = new SolidBrush(Theme.Gray)) g.FillRectangle(bg, 0, 0, w, h);
-        int fw = w * pct / 100;
-        if (fw > 0) using (var fb = new SolidBrush(col)) g.FillRectangle(fb, 0, 0, fw, h);
-        using var f = new Font("Segoe UI", 8F, FontStyle.Bold);
-        using var tb = new SolidBrush(Color.White);
-        g.DrawString($"{label}  {pct}%", f, tb, 6, 1);
+        bool rtl = Loc.IsRtl;
+        g.Clear(bar.Parent?.BackColor ?? Theme.Dark);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var r = new RectangleF(0, 1, w - 1, h - 2);
+        using (var bg = new SolidBrush(Theme.Track)) using (var p = Fluent.Round(r, 4)) g.FillPath(bg, p);
+        float fw = r.Width * Math.Clamp(pct, 0, 100) / 100f;
+        if (fw >= 8)
+            using (var fb = new SolidBrush(col)) using (var p = Fluent.Round(new RectangleF(rtl ? r.Right - fw : r.Left, r.Top, fw, r.Height), 4)) g.FillPath(fb, p);
+        // النص بلونين: غامق فوق الجزء المعبّى وأبيض فوق الباقي، حتى يبقى مقروء بأي نسبة
+        using var f = new Font("Segoe UI Semibold", 8F);
+        string txt = Theme.Ltr($"{label}  {pct}%");
+        var tr = new Rectangle(8, 0, w - 16, h);
+        var flags = Fluent.Start(TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping);
+        var filled = new RectangleF(rtl ? r.Right - fw : r.Left, 0, fw, h);
+        using (var rest = new Region(new RectangleF(0, 0, w, h)))
+        {
+            rest.Exclude(filled);
+            g.SetClip(rest, CombineMode.Replace);
+            TextRenderer.DrawText(g, txt, f, tr, Theme.TextCol, flags);
+        }
+        g.SetClip(filled, CombineMode.Replace);
+        TextRenderer.DrawText(g, txt, f, tr, Theme.OnAccent(col), flags);
+        g.ResetClip();
     }
 
     private void Chart_Paint(object? sender, PaintEventArgs e)
@@ -636,18 +800,20 @@ public partial class MainForm : Form
         foreach (var lv in AllControls(this).OfType<ListView>()) lv.RightToLeftLayout = Loc.IsRtl;
         _titleLbl.Text = Loc.T("title");
         _btnLang.Text = Loc.T("langBtn"); _lnkUpdate.Text = Loc.T("checkUpdate"); _lblDevBy.Text = Loc.T("developedBy");
-        foreach (var s in _sections) s.nav.Text = "  " + Loc.T(s.key);
+        foreach (var s in _sections) s.nav.Text = Loc.T(s.key);
         _miShow.Text = Loc.T("trayShow"); _miRam.Text = Loc.T("trayRam"); _miExit.Text = Loc.T("trayExit");
 
         // اللوحة الرئيسية
-        SetText(_tpDashboard, "dashHead", Loc.T("title"));
-        SetText(_tpDashboard, "cardDisk", Loc.T("diskFree"));
-        SetText(_tpDashboard, "cardRam", Loc.T("ramUsed"));
-        SetText(_tpDashboard, "cardCpu", "CPU");
-        SetText(_tpDashboard, "cardFreed", Loc.T("totalFreed"));
-        _btnBoost.Text = _boosted ? Loc.T("restoreBoost") : Loc.T("boost");
-        SetBtn(_tpDashboard, "dashRam", Loc.T("freeRam"));
-        SetBtn(_tpDashboard, "dashClean", Loc.T("tabClean"));
+        _dashTitle.Text = Loc.T("tabDashboard");
+        _lblMemTitle.Text = Loc.T("dashMemory");
+        _lblJunkTitle.Text = Loc.T("dashJunk");
+        _btnBoost.Text = _boosted ? Loc.T("restoreBoost") : Loc.T("boostBtn");
+        _btnDashRam.Text = Loc.T("freeRam");
+        _btnScan.Text = Loc.T("scan");
+        _btnDashClean.Text = Loc.T("cleanNow");
+        _lblTools.Text = Loc.T("tools");
+        foreach (var t in _tools) { t.tile.Text = Loc.T(t.titleKey); t.tile.Description = Loc.T(t.descKey); t.tile.Invalidate(); }
+        LayoutDashboard();
         RefreshDashboard();
 
         // تبويب التنظيف
@@ -681,6 +847,7 @@ public partial class MainForm : Form
         _btnAnalyze.Enabled = _btnClean.Enabled = _btnRam.Enabled = !busy;
         _cleanBusy = busy;
         UseWaitCursor = busy;
+        UpdateJunkCard();
     }
 
     private async Task RunAnalyze()
@@ -690,9 +857,11 @@ public partial class MainForm : Form
         {
             _progress.Maximum = _cats.Count; _progress.Value = 0; _progress.Visible = true;
             long total = 0; int i = 0;
+            _scanning = true; _scanCount = _cats.Count; _sizes.Clear();
             foreach (var c in _cats)
             {
                 i++; _status.Text = $"{Loc.T("analyzing")}: {c.Name(Loc.Lang)}...";
+                _scanIndex = i; UpdateJunkCard();
                 long s = await Task.Run(() => Cleaner.GetSize(c));
                 _sizes[c.Key] = s; _sizeLabels[c.Key].Text = Theme.FormatSize(s);
                 total += s; _progress.Value = i;
@@ -703,15 +872,19 @@ public partial class MainForm : Form
             _status.Text = Loc.T("doneAnalyze"); UpdateHeader(); _chart.Invalidate();
             Logger.Log($"Analyzed. Total: {Theme.FormatSize(total)}");
         }
-        finally { _progress.Value = 0; _progress.Visible = false; SetCleanBusy(false); }
+        finally { _scanning = false; _progress.Value = 0; _progress.Visible = false; SetCleanBusy(false); }
     }
 
     private async Task RunClean()
     {
         var sel = _cats.Where(c => !_catUnchecked.Contains(c.Key)).ToList();
-        if (sel.Count == 0) { MessageBox.Show(Loc.T("noSelect"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-        string names = string.Join("\n", sel.Select(c => "- " + c.Name(Loc.Lang)));
-        if (MessageBox.Show($"{Loc.T("willDelete")}\n\n{names}\n\n{Loc.T("permanent")}", Loc.T("confirmTitle"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (sel.Count == 0) { FluentDialog.Show(Loc.T("noSelect"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        // قائمة مرتبة بدل نص طويل: كل فئة مع حجمها (إذا انحلّلت)، والمجموع، وتنبيه الحذف النهائي
+        var items = sel.Select(c => new FluentDialog.Item(c.Name(Loc.Lang),
+            _analyzed && _sizes.TryGetValue(c.Key, out var v) ? Theme.FormatSize(v) : null)).ToList();
+        string? sum = _analyzed ? $"{Loc.T("totalClean")}: {Theme.FormatSize(sel.Sum(c => _sizes.GetValueOrDefault(c.Key)))}" : null;
+        string warn = sel.Any(c => c.Key == "recyclebin") ? Loc.T("cleanPermanentBin") : Loc.T("cleanPermanent");
+        if (!FluentDialog.Confirm(Loc.T("confirmTitle"), Loc.T("cleanIntro"), items, sum, warn, Loc.T("cleanNow"))) return;
 
         SetCleanBusy(true);
         try
@@ -721,7 +894,7 @@ public partial class MainForm : Form
                 _status.Text = Loc.T("restoring");
                 var rp = await Task.Run(CreateRestorePoint);
                 if (rp == RestorePointResult.Failed &&
-                    MessageBox.Show(Loc.T("restoreFailed"), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                    FluentDialog.Show(Loc.T("restoreFailed"), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
                 { _status.Text = ""; return; }
                 if (rp == RestorePointResult.SkippedRecent) _status.Text = Loc.T("restoreRecent");
             }
@@ -738,7 +911,7 @@ public partial class MainForm : Form
             UpdateHeader(); _chart.Invalidate(); _status.Text = Loc.T("doneClean");
             History.Add(freed, sel.Select(c => c.Key)); _totalFreed = History.TotalFreedGb(); RefreshHistory();
             Logger.Log($"Cleaned [{string.Join(", ", sel.Select(c => c.Key))}]. Freed {freed} GB");
-            MessageBox.Show($"{Loc.T("cleanOk")}\n\n{Loc.T("before")}: {before} GB\n{Loc.T("after")}: {after} GB\n{Loc.T("freed")}: {freed} GB", Loc.T("resultTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            FluentDialog.Show($"{Loc.T("cleanOk")}\n\n{Loc.T("before")}: {before} GB\n{Loc.T("after")}: {after} GB\n{Loc.T("freed")}: {freed} GB", Loc.T("resultTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         finally { _progress.Value = 0; _progress.Visible = false; SetCleanBusy(false); }
     }
@@ -753,7 +926,7 @@ public partial class MainForm : Form
             await Task.Delay(600);
             var a = SystemInfo.GetRam(); UpdateHeader(); _status.Text = Loc.T("ramDone");
             double freed = Math.Round(a.freeGb - b.freeGb, 2); Logger.Log($"RAM freed: {freed} GB");
-            MessageBox.Show($"{Loc.T("ramDone")}\n\n{Loc.T("before")}: {b.freeGb} GB ({b.usedPct}% {Loc.T("used")})\n{Loc.T("after")}: {a.freeGb} GB ({a.usedPct}% {Loc.T("used")})\n{Loc.T("freed")}: {freed} GB", Loc.T("ramTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            FluentDialog.Show($"{Loc.T("ramDone")}\n\n{Loc.T("before")}: {b.freeGb} GB ({b.usedPct}% {Loc.T("used")})\n{Loc.T("after")}: {a.freeGb} GB ({a.usedPct}% {Loc.T("used")})\n{Loc.T("freed")}: {freed} GB", Loc.T("ramTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         finally { _btnRam.Enabled = true; UseWaitCursor = false; }
     }
@@ -774,14 +947,14 @@ public partial class MainForm : Form
                 _boosted = true; _btnBoost.Text = Loc.T("restoreBoost");
                 UpdateHeader(); RefreshDashboard();
                 Logger.Log("Boost applied");
-                MessageBox.Show(Loc.T("boostDone"), Loc.T("boost"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                FluentDialog.Show(Loc.T("boostDone"), Loc.T("boost"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             else
             {
                 await Task.Run(() => { if (!string.IsNullOrEmpty(_prevScheme)) PowerPlan.RestoreScheme(_prevScheme); else PowerPlan.Balanced(); });
-                _boosted = false; _btnBoost.Text = Loc.T("boost");
+                _boosted = false; _btnBoost.Text = Loc.T("boostBtn");
                 Logger.Log("Boost reverted");
-                MessageBox.Show(Loc.T("boostRestored"), Loc.T("boost"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                FluentDialog.Show(Loc.T("boostRestored"), Loc.T("boost"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
         finally { _btnBoost.Enabled = true; UseWaitCursor = false; }
@@ -826,10 +999,10 @@ public partial class MainForm : Form
         try
         {
             string? latest = await Updater.GetLatestVersionAsync();
-            if (latest == null) { if (announce) MessageBox.Show(Loc.T("updFail"), Loc.T("updTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (latest == null) { if (announce) FluentDialog.Show(Loc.T("updFail"), Loc.T("updTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
             if (!(Version.TryParse(latest, out var lv) && Version.TryParse(App.Version, out var cv) && lv > cv))
-            { if (announce) MessageBox.Show(Loc.T("updLatest"), Loc.T("updTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            if (MessageBox.Show($"{Loc.T("updAvail")}: {latest}\n\n{Loc.T("updInstall")}", Loc.T("updTitle"), MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;
+            { if (announce) FluentDialog.Show(Loc.T("updLatest"), Loc.T("updTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+            if (FluentDialog.Show($"{Loc.T("updAvail")}: {latest}\n\n{Loc.T("updInstall")}", Loc.T("updTitle"), MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;
             accepted = true;
 
             string exe = App.ExePath;
@@ -851,7 +1024,7 @@ public partial class MainForm : Form
             _lnkUpdate.Enabled = true; _progress.Visible = false; _status.Text = "";
             Logger.Log($"Update failed: {ex.Message}");
             if (announce || accepted)
-                MessageBox.Show(ex is InvalidDataException ? Loc.T("updVerifyFail") : Loc.T("updFail"), Loc.T("updTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                FluentDialog.Show(ex is InvalidDataException ? Loc.T("updVerifyFail") : Loc.T("updFail"), Loc.T("updTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 

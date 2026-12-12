@@ -34,7 +34,7 @@ public partial class MainForm
         _lvLeft.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         _lType = _lvLeft.Columns.Add("Type", 90); _lSize = _lvLeft.Columns.Add("Size", 90); _lPath = _lvLeft.Columns.Add("Path", 520);
 
-        _btnRemoveLeft = MakeBtn(4, 560, ListW, Theme.Purple, Theme.PurpleH); _btnRemoveLeft.Size = new(ListW, 40);
+        _btnRemoveLeft = MakeBtn(4, 560, ListW, Theme.Accent, Theme.AccentH); _btnRemoveLeft.Size = new(ListW, 40);
         _btnRemoveLeft.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
 
         _btnRefApps.Click    += async (_, _) => await RefreshApps();
@@ -79,8 +79,8 @@ public partial class MainForm
     private void DoUninstall()
     {
         var app = SelApp();
-        if (app == null) { MessageBox.Show(Loc.T("selectAppFirst"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-        if (MessageBox.Show($"{Loc.T("confirmUninstall")}\n\n{app.Name}", Loc.T("tabUninstall"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (app == null) { FluentDialog.Show(Loc.T("selectAppFirst"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        if (FluentDialog.Show($"{Loc.T("confirmUninstall")}\n\n{app.Name}", Loc.T("tabUninstall"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
         _lblUnin.Text = Loc.T("uninstalling"); _lblUnin.Tag = null; SetUninBusy(true); _lvLeft.Items.Clear();
         // إذا البرنامج بعده مثبّت بعد ما طلعت أداة الإزالة (ألغاها المستخدم، أو نسخت نفسها لـ Temp وبعدها شغّالة)
@@ -92,7 +92,7 @@ public partial class MainForm
                 if (t.Result == null)
                 {
                     _lblUnin.Text = Loc.T("stillInstShort");
-                    MessageBox.Show(Loc.T("stillInstalled"), Loc.T("tabUninstall"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    FluentDialog.Show(Loc.T("stillInstalled"), Loc.T("tabUninstall"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 else PopulateLeftovers(t.Result, stillInstalled: false);
             })));
@@ -101,7 +101,7 @@ public partial class MainForm
     private void DoScanLeftovers()
     {
         var app = SelApp();
-        if (app == null) { MessageBox.Show(Loc.T("selectAppFirst"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        if (app == null) { FluentDialog.Show(Loc.T("selectAppFirst"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
         _lblUnin.Text = Loc.T("scanningLeft"); _lblUnin.Tag = null; SetUninBusy(true);
         Task.Run(() => (items: Uninstaller.ScanLeftovers(app), installed: Uninstaller.IsStillInstalled(app)))
             .ContinueWith(t => BeginInvoke((MethodInvoker)(() => { SetUninBusy(false); PopulateLeftovers(t.Result.items, t.Result.installed); })));
@@ -126,7 +126,7 @@ public partial class MainForm
     {
         var list = _lvLeft.Items.Cast<ListViewItem>().Where(i => i.Checked).Select(i => (Leftover)i.Tag!).ToList();
         if (list.Count == 0) return;
-        if (MessageBox.Show(Loc.T("confirmRemoveLeft"), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        if (FluentDialog.Show(Loc.T("confirmRemoveLeft"), Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         SetUninBusy(true); _lblUnin.Text = Loc.T("removingLeft"); _lblUnin.Tag = null;
         (int removed, int skipped, string backup) r;
         try { r = await Task.Run(() => Uninstaller.RemoveLeftovers(list)); }
@@ -134,7 +134,7 @@ public partial class MainForm
         var (removed, skipped, backup) = r;
         _lvLeft.Items.Clear(); _lblUnin.Text = "";
         await RefreshApps(); UpdateHeader();
-        MessageBox.Show($"{string.Format(Loc.T("removedLeft"), removed, skipped)}\n{backup}", Loc.T("tabUninstall"), MessageBoxButtons.OK,
+        FluentDialog.Show($"{string.Format(Loc.T("removedLeft"), removed, skipped)}\n{backup}", Loc.T("tabUninstall"), MessageBoxButtons.OK,
             skipped > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
     }
 
