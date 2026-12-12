@@ -53,11 +53,12 @@ internal static class Fluent
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
 
     // رموز الأيقونات المستخدمة (Segoe Fluent Icons)
-    public const string IcHome = "", IcBroom = "", IcBigFile = "", IcCopy = "", IcTrash = "",
-        IcApps = "", IcGauge = "", IcPulse = "", IcGears = "", IcCalendar = "",
-        IcPeople = "", IcClock = "", IcHistory = "", IcChevronR = "", IcChevronL = "",
-        IcMin = "", IcMax = "", IcRestore = "", IcClose = "", IcBolt = "",
-        IcDrive = "", IcChip = "", IcRam = "";
+    public const string IcHome = "\uE80F", IcBroom = "\uEA99", IcBigFile = "\uE9F9", IcCopy = "\uE8C8", IcTrash = "\uE74D",
+        IcApps = "\uE74C", IcGauge = "\uEC4A", IcPulse = "\uE9D9", IcGears = "\uE9F5", IcCalendar = "\uEC92",
+        IcPeople = "\uE716", IcClock = "\uE823", IcHistory = "\uE81C", IcChevronR = "\uE76C", IcChevronL = "\uE76B",
+        IcMin = "\uE921", IcMax = "\uE922", IcRestore = "\uE923", IcClose = "\uE8BB", IcBolt = "\uE945",
+        IcDrive = "\uEDA2", IcChip = "\uE950", IcRam = "\uE964", IcRefresh = "\uE72C", IcEnd = "\uE711",
+        IcPause = "\uE769", IcPlay = "\uE768", IcSearch = "\uE721";
 }
 
 /// <summary>
@@ -366,5 +367,201 @@ internal sealed class ToolTile : Button
 
         if (Focused && ShowFocusCues)
             using (var pen = new Pen(Theme.TextCol, 1.5f)) using (var fp = Fluent.Round(new RectangleF(1.5f, 1.5f, w - 3.5f, h - 3.5f), 5)) g.DrawPath(pen, fp);
+    }
+}
+
+/// <summary>
+/// زر شريط الأوامر (مثل مدير المهام بويندوز 11): أيقونة + نص بدون إطار، وخلفية خفيفة عند المرور.
+/// عرضه ينحسب من النص (PreferredWidth) حتى الشريط يرتّب نفسه بأي لغة.
+/// </summary>
+internal sealed class CommandButton : Button
+{
+    private bool _hover, _down;
+
+    public CommandButton(string glyph = "")
+    {
+        Glyph = glyph;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+               | ControlStyles.ResizeRedraw, true);
+        FlatStyle = FlatStyle.Flat;
+        FlatAppearance.BorderSize = 0;
+        Font = Theme.Main;
+        Cursor = Cursors.Hand;
+        UseMnemonic = false;
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string Glyph { get; set; }
+
+    /// <summary>أيقونة بس (بدون نص) إذا الشريط ما يكفي. الاسم يبقى بتلميح الماوس وقارئ الشاشة.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool IconOnly { get; set; }
+
+    public int FullWidth =>
+        10 + (Glyph.Length > 0 ? 16 + 6 : 0) + TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width + 12;
+
+    public int PreferredWidth => IconOnly && Glyph.Length > 0 ? 40 : FullWidth;
+
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; _down = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e) { _down = true; Invalidate(); base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { _down = false; Invalidate(); base.OnMouseUp(e); }
+    protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+    protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); (Parent as CommandBar)?.Arrange(); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? Theme.Panel);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        if (Enabled && (_hover || _down))
+            using (var b = new SolidBrush(_down ? Theme.NavHover : Theme.CardHover))
+            using (var p = Fluent.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 4)) g.FillPath(b, p);
+
+        bool rtl = Loc.IsRtl;
+        Color fg = Enabled ? Theme.TextCol : Theme.DisabledText;
+        if (IconOnly && Glyph.Length > 0) { Fluent.Glyph(g, Glyph, 10f, ClientRectangle, fg); return; }
+        int x = 10;
+        if (Glyph.Length > 0)
+        {
+            Fluent.Glyph(g, Glyph, 10f, new Rectangle(rtl ? Width - x - 16 : x, 0, 16, Height), fg);
+            x += 16 + 6;
+        }
+        var tr = new Rectangle(rtl ? 4 : x, 0, Width - x - 4, Height);
+        TextRenderer.DrawText(g, Text, Font, tr, fg,
+            Fluent.Start(TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis));
+        if (Focused && ShowFocusCues)
+            using (var pen = new Pen(Theme.TextCol, 1.5f)) using (var fp = Fluent.Round(new RectangleF(1.5f, 1.5f, Width - 3.5f, Height - 3.5f), 3)) g.DrawPath(pen, fp);
+    }
+}
+
+/// <summary>
+/// شريط أوامر بنمط ويندوز 11: بطاقة بيها أزرار متتالية من جهة البداية، فواصل رفيعة بين المجموعات،
+/// وأزرار تلتصق بجهة النهاية. يرتّب نفسه عند تغيير الحجم أو اللغة.
+/// </summary>
+internal sealed class CommandBar : Panel
+{
+    private readonly List<Control?> _start = new();   // null = فاصل
+    private readonly List<Control> _end = new();
+    private readonly List<int> _seps = new();
+    private readonly ToolTip _tips = new();
+
+    public CommandBar()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+               | ControlStyles.ResizeRedraw, true);
+        BackColor = Theme.Panel;
+        Height = 44;
+    }
+
+    public void AddStart(Control c) { _start.Add(c); Controls.Add(c); }
+    public void AddSeparator() => _start.Add(null);
+    public void AddEnd(Control c) { _end.Add(c); Controls.Add(c); }
+
+    private static int WidthOf(Control c) => c switch
+    {
+        CommandButton b => b.PreferredWidth,
+        _ => TextRenderer.MeasureText(c.Text, c.Font, Size.Empty, TextFormatFlags.NoPadding).Width + 10,
+    };
+
+    public void Arrange()
+    {
+        bool rtl = Loc.IsRtl;
+        int w = ClientSize.Width, h = 32, y = (ClientSize.Height - h) / 2;
+        Compact(w);
+        Rectangle M(int x, int cw) => new(rtl ? w - x - cw : x, y, cw, h);
+        _seps.Clear();
+        int x = 6;
+        foreach (var c in _start)
+        {
+            if (c == null) { _seps.Add(rtl ? w - x - 4 : x + 4); x += 9; continue; }
+            int cw = WidthOf(c); c.Bounds = M(x, cw); x += cw + 2;
+        }
+        int ex = w - 6;
+        foreach (var c in _end)
+        {
+            int cw = WidthOf(c); ex -= cw; c.Bounds = M(ex, cw); ex -= 2;
+        }
+        Invalidate();
+    }
+
+    protected override void OnResize(EventArgs e) { base.OnResize(e); Arrange(); }
+
+    /// <summary>
+    /// إذا الأزرار ما تكفي بالعرض: أول شي أزرار النهاية تصير أيقونة بس، وإذا بعد ما تكفي كل أزرار الأيقونات.
+    /// </summary>
+    private void Compact(int w)
+    {
+        var buttons = Controls.OfType<CommandButton>().ToList();
+        foreach (var b in buttons) b.IconOnly = false;
+        int Need() => 12 + _start.Sum(c => c == null ? 9 : WidthOf(c) + 2) + _end.Sum(c => WidthOf(c) + 2) + 12;
+        if (Need() > w) foreach (var b in _end.OfType<CommandButton>()) b.IconOnly = true;
+        if (Need() > w) foreach (var b in _start.OfType<CommandButton>()) b.IconOnly = true;
+        foreach (var b in buttons)
+        {
+            _tips.SetToolTip(b, b.IconOnly ? b.Text : null);
+            b.AccessibleName = b.Text;
+            b.Invalidate();
+        }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? Theme.Dark);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var path = Fluent.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 8))
+        {
+            using (var b = new SolidBrush(BackColor)) g.FillPath(b, path);
+            using (var pen = new Pen(Theme.CardStroke)) g.DrawPath(pen, path);
+        }
+        g.SmoothingMode = SmoothingMode.None;
+        using var sep = new Pen(Theme.Stroke);
+        foreach (int sx in _seps) g.DrawLine(sep, sx, 12, sx, Height - 13);
+    }
+}
+
+/// <summary>مربع بحث بنمط ويندوز 11: حواف مدوّرة، أيقونة بحث، وخط بلون التمييز بالأسفل عند الكتابة.</summary>
+internal sealed class SearchBox : Panel
+{
+    public TextBox Box { get; }
+
+    public SearchBox()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+               | ControlStyles.ResizeRedraw, true);
+        Box = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Gray, ForeColor = Theme.TextCol, Font = Theme.Main };
+        BackColor = Theme.Gray;
+        Height = 32;
+        Box.GotFocus += (_, _) => Invalidate();
+        Box.LostFocus += (_, _) => Invalidate();
+        Controls.Add(Box);
+        Cursor = Cursors.IBeam;
+        Click += (_, _) => Box.Focus();
+    }
+
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        if (Box is null) return;   // تغيير الحجم داخل المنشئ يجي قبل إنشاء الحقل
+        bool rtl = Loc.IsRtl;
+        int bh = Box.PreferredHeight, iconW = 34;
+        Box.Bounds = new Rectangle(rtl ? 10 : iconW, (Height - bh) / 2, Width - iconW - 10, bh);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? Theme.Dark);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var path = Fluent.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 4))
+        {
+            using (var b = new SolidBrush(BackColor)) g.FillPath(b, path);
+            using (var pen = new Pen(Theme.Stroke)) g.DrawPath(pen, path);
+        }
+        // خط سفلي بلون التمييز وقت الكتابة (مثل حقول ويندوز 11)
+        if (Box.Focused)
+            using (var a = new SolidBrush(Theme.Accent)) g.FillRectangle(a, 3, Height - 3, Width - 6, 2);
+        Fluent.Glyph(g, Fluent.IcSearch, 10f, new Rectangle(Loc.IsRtl ? Width - 30 : 8, 0, 20, Height), Theme.Muted);
     }
 }

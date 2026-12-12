@@ -30,8 +30,10 @@ public partial class MainForm
     // ---- العمليات ----
     private Button _btnRefProc = null!, _btnKill = null!, _btnSuspend = null!, _btnResume = null!, _btnPrioNormal = null!, _btnPrioBelow = null!, _btnPrioIdle = null!;
     private Button _btnPwrHigh = null!, _btnPwrBal = null!;
-    private Label _lblPower = null!, _lblPowerNow = null!;
+    private Label _lblPrio = null!, _lblPowerNow = null!;
     private TextBox _procSearch = null!;
+    private CommandBar _procBar = null!;
+    private SearchBox _procSearchBox = null!;
     private List<ProcInfo> _procList = new();
     private ListView _lvProc = null!;
     private ColumnHeader _pName = null!, _pPid = null!, _pCpu = null!, _pMem = null!;
@@ -405,32 +407,39 @@ public partial class MainForm
     // ============================ العمليات ============================
     private void BuildProcessTab(Panel tp)
     {
-        // الصف الأول: تحديث + إنهاء + تعليق/استئناف
-        _btnRefProc = MakeBtn(4, 6, 90, Theme.Accent, Theme.AccentH); _btnRefProc.Size = new(90, 28);
-        _btnKill    = MakeBtn(98, 6, 84, Theme.Gray, Theme.GrayH);    _btnKill.Size = new(84, 28);
-        _btnSuspend = MakeBtn(186, 6, 92, Theme.Gray, Theme.GrayH);   _btnSuspend.Size = new(92, 28);
-        _btnResume  = MakeBtn(282, 6, 92, Theme.Gray, Theme.GrayH);   _btnResume.Size = new(92, 28);
-        // الصف الثاني: الأولوية + بحث
-        _btnPrioNormal = MakeBtn(4, 38, 110, Theme.Gray, Theme.GrayH);  _btnPrioNormal.Size = new(110, 28);
-        _btnPrioBelow  = MakeBtn(120, 38, 100, Theme.Gray, Theme.GrayH); _btnPrioBelow.Size = new(100, 28);
-        _btnPrioIdle   = MakeBtn(226, 38, 96, Theme.Gray, Theme.GrayH);  _btnPrioIdle.Size = new(96, 28);
-        _procSearch = new TextBox { Location = new(500, 38), Size = new(228, 26), BackColor = Theme.Panel, ForeColor = Theme.TextCol,
-            BorderStyle = BorderStyle.FixedSingle, Anchor = TopRight };
+        // شريط أوامر مثل مدير المهام: إجراءات العملية المحددة، ثم الأولوية، والتحديث بنهاية الشريط
+        _procBar = new CommandBar();
+        _btnKill    = new CommandButton(Fluent.IcEnd);
+        _btnSuspend = new CommandButton(Fluent.IcPause);
+        _btnResume  = new CommandButton(Fluent.IcPlay);
+        _lblPrio = new Label { ForeColor = Theme.Muted, BackColor = Theme.Panel, TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false };
+        _btnPrioNormal = new CommandButton();
+        _btnPrioBelow  = new CommandButton();
+        _btnPrioIdle   = new CommandButton();
+        _btnRefProc = new CommandButton(Fluent.IcRefresh);
+        _procBar.AddStart(_btnKill); _procBar.AddStart(_btnSuspend); _procBar.AddStart(_btnResume);
+        _procBar.AddSeparator();
+        _procBar.AddStart(_lblPrio); _procBar.AddStart(_btnPrioNormal); _procBar.AddStart(_btnPrioBelow); _procBar.AddStart(_btnPrioIdle);
+        _procBar.AddEnd(_btnRefProc);
+
+        // الصف الثاني: بحث بالبداية، وخطة الطاقة بالنهاية
+        _procSearchBox = new SearchBox();
+        _procSearch = _procSearchBox.Box;
         _procSearch.TextChanged += (_, _) => PopulateProc(_procSearch.Text);
-        // الصف الثالث: خطة الطاقة + الخطة الحالية
-        _lblPower  = new Label { ForeColor = Theme.Muted, Location = new(4, 72), Size = new(60, 24), TextAlign = ContentAlignment.MiddleLeft };
-        _btnPwrHigh = MakeBtn(68, 70, 140, Theme.Purple, Theme.PurpleH); _btnPwrHigh.Size = new(140, 26);
-        _btnPwrBal  = MakeBtn(214, 70, 120, Theme.Gray, Theme.GrayH);    _btnPwrBal.Size = new(120, 26);
-        _lblPowerNow = new Label { ForeColor = Theme.Muted, Location = new(342, 72), Size = new(386, 24), TextAlign = ContentAlignment.MiddleLeft,
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+        _lblPowerNow = new Label { ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true, UseMnemonic = false };
+        _btnPwrHigh = MakeBtn(0, 0, 140, Theme.Gray, Theme.GrayH);
+        _btnPwrBal  = MakeBtn(0, 0, 110, Theme.Gray, Theme.GrayH);
 
         _btnSuspend.Click += (_, _) => SuspendProc(true);
         _btnResume.Click  += (_, _) => SuspendProc(false);
 
-        _lvProc = MakeList(4, 104, ListW, 498); StyleList(_lvProc);
+        _lvProc = MakeList(4, 102, ListW, 500); StyleList(_lvProc);
+        _lvProc.Anchor = AnchorStyles.Top | AnchorStyles.Left;
         _pName = _lvProc.Columns.Add("Name", 280); _pPid = _lvProc.Columns.Add("PID", 80);
         _pCpu = _lvProc.Columns.Add("CPU", 90); _pMem = _lvProc.Columns.Add("Memory", 120);
         Theme.EnableSorting(_lvProc);
+        // عمود الاسم ياخذ العرض الباقي بدل فراغ بآخر القائمة
+        _lvProc.Resize += (_, _) => FitProcColumns();
 
         _btnRefProc.Click    += (_, _) => RefreshProc();
         _btnKill.Click       += (_, _) => KillProc();
@@ -440,8 +449,36 @@ public partial class MainForm
         _btnPwrHigh.Click    += async (_, _) => { await Task.Run(PowerPlan.HighPerformance); RefreshPowerName(); };
         _btnPwrBal.Click     += async (_, _) => { await Task.Run(PowerPlan.Balanced); RefreshPowerName(); };
 
-        tp.Controls.AddRange(new Control[] { _btnRefProc, _btnKill, _btnSuspend, _btnResume, _btnPrioNormal, _btnPrioBelow, _btnPrioIdle,
-            _lblPower, _btnPwrHigh, _btnPwrBal, _lblPowerNow, _procSearch, _lvProc });
+        tp.Controls.AddRange(new Control[] { _procBar, _procSearchBox, _lblPowerNow, _btnPwrHigh, _btnPwrBal, _lvProc });
+        tp.Resize += (_, _) => LayoutProcTab();
+        LayoutProcTab();
+    }
+
+    /// <summary>يرتّب تبويب العمليات حسب العرض، ومعكوس بالعربي (البحث يبدأ من اليمين).</summary>
+    private void LayoutProcTab()
+    {
+        var tp = _tpProc;
+        if (_procBar == null || tp.ClientSize.Width < 300) return;
+        bool rtl = Loc.IsRtl;
+        int cw = tp.ClientSize.Width, W = cw - 12, H = tp.ClientSize.Height;
+        Rectangle M(int x, int y, int w, int h) => new(rtl ? cw - x - w : x, y, w, h);
+
+        _procBar.Bounds = M(4, 4, W, 44);
+        _procBar.Arrange();
+
+        const int y2 = 58, h2 = 32;
+        int searchW = Math.Min(260, W / 2 - 60);
+        _procSearchBox.Bounds = M(4, y2, searchW, h2);
+        int bw2 = TextRenderer.MeasureText(_btnPwrBal.Text, Theme.Main).Width + 28;
+        int bw1 = TextRenderer.MeasureText(_btnPwrHigh.Text, Theme.Main).Width + 28;
+        int x = 4 + W - bw2;
+        _btnPwrBal.Bounds = M(x, y2, bw2, h2);
+        x -= 8 + bw1;
+        _btnPwrHigh.Bounds = M(x, y2, bw1, h2);
+        int lx = 4 + searchW + 16;
+        _lblPowerNow.Bounds = M(lx, y2, Math.Max(40, x - 12 - lx), h2);
+
+        _lvProc.Bounds = M(4, 102, W, Math.Max(100, H - 102 - 12));
     }
 
     /// <summary>يعرض خطة الطاقة الفعّالة حالياً (قبل ما كان أي تأكيد إنها تغيّرت).</summary>
@@ -487,7 +524,11 @@ public partial class MainForm
             _lvProc.Items.Add(it);
         }
         _lvProc.EndUpdate();
+        FitProcColumns();   // شريط التمرير ممكن ظهر أو اختفى
     }
+
+    private void FitProcColumns() =>
+        _pName.Width = Math.Max(160, _lvProc.ClientSize.Width - _pPid.Width - _pCpu.Width - _pMem.Width - 4);
 
     private void SetProcPriority(ProcessPriorityClass cls)
     {
@@ -595,9 +636,12 @@ public partial class MainForm
 
         _btnRefProc.Text = Loc.T("refresh"); _btnKill.Text = Loc.T("kill");
         _btnSuspend.Text = Loc.T("suspend"); _btnResume.Text = Loc.T("resume");
-        _btnPrioNormal.Text = Loc.T("prioNormal"); _btnPrioBelow.Text = Loc.T("prioBelow"); _btnPrioIdle.Text = Loc.T("prioIdle");
-        _lblPower.Text = Loc.T("powerPlan"); _btnPwrHigh.Text = Loc.T("powerHigh"); _btnPwrBal.Text = Loc.T("powerBalanced");
+        _lblPrio.Text = Loc.T("prioLabel");
+        _btnPrioNormal.Text = Loc.T("prioNormalShort"); _btnPrioBelow.Text = Loc.T("prioBelowShort"); _btnPrioIdle.Text = Loc.T("prioIdleShort");
+        _btnPwrHigh.Text = Loc.T("powerHigh"); _btnPwrBal.Text = Loc.T("powerBalanced");
         _procSearch.PlaceholderText = Loc.T("searchProc");
+        LayoutProcTab();
+        if (_loaded.Contains(_tpProc)) RefreshPowerName();   // نص الخطة الحالية يتبع اللغة
         _pName.Text = Loc.T("colName"); _pPid.Text = Loc.T("colPid"); _pCpu.Text = Loc.T("colCpu"); _pMem.Text = Loc.T("colMem");
 
         _lblSchedInfo.Text = Loc.T("schedInfo"); _btnSchedOn.Text = Loc.T("enableWeekly"); _btnSchedOff.Text = Loc.T("disableWeekly");

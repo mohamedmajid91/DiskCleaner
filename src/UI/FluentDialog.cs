@@ -98,7 +98,7 @@ internal sealed partial class FluentDialog : Form
         {
             var flags = TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix;
             int h = Math.Max(20, TextRenderer.MeasureText(warning, Theme.Small, new Size(contentW - 26, 0), flags).Height + 2);
-            Controls.Add(new GlyphLabel("", Theme.Caution) { Bounds = M(Pad, y + 1, 18, 18) });
+            Controls.Add(new GlyphLabel("\uE7BA", Theme.Caution) { Bounds = M(Pad, y + 1, 18, 18) });
             Controls.Add(new Label { Text = warning, Font = Theme.Small, ForeColor = Theme.Caution, UseMnemonic = false, Bounds = M(Pad + 26, y + 1, contentW - 26, h) });
             y += h + 6;
         }
@@ -172,7 +172,7 @@ internal sealed partial class FluentDialog : Form
             (Color col, string sym) = _icon switch
             {
                 MessageBoxIcon.Warning => (Theme.Caution, "!"),
-                MessageBoxIcon.Error => (Theme.Danger, "✕"),
+                MessageBoxIcon.Error => (Theme.Danger, "\u2715"),
                 MessageBoxIcon.Question => (Theme.Accent, "?"),
                 _ => (Theme.Accent, "i"),
             };
@@ -224,7 +224,7 @@ internal sealed partial class FluentDialog : Form
                 if (y > e.ClipRectangle.Bottom || y + _rowH < e.ClipRectangle.Top) continue;
                 var it = _items[i];
                 const int pad = 14, check = 16, detailW = 110;
-                Fluent.Glyph(g, "", 9f, new Rectangle(rtl ? w - pad - check : pad, y, check, _rowH), Theme.Accent);
+                Fluent.Glyph(g, "\uE73E", 9f, new Rectangle(rtl ? w - pad - check : pad, y, check, _rowH), Theme.Accent);
                 int nameX = pad + check + 10, nameW = w - nameX - pad - (it.Detail != null ? detailW + 8 : 0);
                 TextRenderer.DrawText(g, it.Name, Theme.Main, new Rectangle(rtl ? w - nameX - nameW : nameX, y, nameW, _rowH), Theme.TextCol, Fluent.Start(flags));
                 if (it.Detail != null)
