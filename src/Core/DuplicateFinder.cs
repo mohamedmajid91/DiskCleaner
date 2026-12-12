@@ -105,6 +105,47 @@ public static class DuplicateFinder
         catch { return null; }
     }
 
+    /// <summary>
+    /// مقارنة بايت ببايت قبل الحذف (مو بالبصمة): يتأكد إن الملفين بعدهم موجودين، بنفس الحجم،
+    /// ونفس المحتوى حرفياً الآن، حتى لو تغيّر واحد منهم بعد الفحص.
+    /// </summary>
+    public static bool SameContent(string a, string b, CancellationToken ct = default)
+    {
+        try
+        {
+            if (string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase)) return false;
+            using var sa = new FileStream(a, FileMode.Open, FileAccess.Read, FileShare.Read, 1);
+            using var sb = new FileStream(b, FileMode.Open, FileAccess.Read, FileShare.Read, 1);
+            if (sa.Length != sb.Length || sa.Length == 0) return false;
+            var ba = new byte[1 << 20]; var bb = new byte[1 << 20];
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                int na = sa.ReadAtLeast(ba, ba.Length, throwOnEndOfStream: false);
+                int nb = sb.ReadAtLeast(bb, bb.Length, throwOnEndOfStream: false);
+                if (na != nb) return false;
+                if (na == 0) return true;
+                if (!ba.AsSpan(0, na).SequenceEqual(bb.AsSpan(0, nb))) return false;
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { return false; }
+    }
+
+    // مجلدات ناتج البناء والكاش: نسختها تنحذف قبل نسخة المصدر
+    private static readonly string[] Regenerable =
+    {
+        @"\bin\", @"\obj\", @"\build\", @"\publish\", @"\out\", @"\dist\", @"\.dart_tool\",
+        @"\node_modules\", @"\.gradle\", @"\intermediates\", @"\temp\", @"\tmp\", @"\cache\",
+    };
+
+    /// <summary>يختار النسخة اللي تنبقى: الأبعد عن مجلدات البناء/الكاش، وبعدها الأقدم، وبعدها المسار الأقصر.</summary>
+    public static string PickKeeper(IEnumerable<string> files) =>
+        files.OrderBy(f => Regenerable.Count(r => f.Contains(r, StringComparison.OrdinalIgnoreCase)))
+             .ThenBy(f => { try { return File.GetCreationTimeUtc(f); } catch { return DateTime.MaxValue; } })
+             .ThenBy(f => f.Length)
+             .First();
+
     private static string? FullHash(string path)
     {
         try

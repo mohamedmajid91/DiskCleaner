@@ -16,7 +16,7 @@ public partial class MainForm
 
     // ---- المكرّرات ----
     private ComboBox _cmbDup = null!;
-    private Button _btnScanDup = null!, _btnDelDup = null!;
+    private Button _btnScanDup = null!, _btnSelDup = null!, _btnDelDup = null!;
     private Label _lblDup = null!;
     private ListView _lvDup = null!;
     private ColumnHeader _dName = null!, _dSize = null!, _dCopies = null!, _dPath = null!;
@@ -145,14 +145,16 @@ public partial class MainForm
         _cmbDup = MakeDriveCombo();
         FillDrives(_cmbDup);
         _btnScanDup = MakeBtn(102, 8, 110, Theme.Accent, Theme.AccentH); _btnScanDup.Size = new(110, 30);
-        _btnDelDup  = MakeBtn(220, 8, 150, Theme.Gray, Theme.GrayH);    _btnDelDup.Size = new(150, 30);
-        _lblDup = new Label { ForeColor = Theme.Muted, Location = new(380, 14), Size = new(348, 20), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+        _btnSelDup  = MakeBtn(220, 8, 170, Theme.Gray, Theme.GrayH);    _btnSelDup.Size = new(170, 30);
+        _btnDelDup  = MakeBtn(398, 8, 130, Theme.Gray, Theme.GrayH);    _btnDelDup.Size = new(130, 30);
+        _lblDup = new Label { ForeColor = Theme.Muted, Location = new(536, 14), Size = new(192, 20), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
         _lvDup = MakeList(4, 46, ListW, 556); StyleList(_lvDup);
         _dName = _lvDup.Columns.Add("Name", 220); _dSize = _lvDup.Columns.Add("Size", 90); _dCopies = _lvDup.Columns.Add("Copies", 70); _dPath = _lvDup.Columns.Add("Path", 320);
         AttachFileMenu(_lvDup, 3);   // بدون ترتيب: القائمة مرتّبة كمجموعات
         _btnScanDup.Click += async (_, _) => await ScanDup();
-        _btnDelDup.Click  += (_, _) => DeleteFromList(_lvDup, 3);
-        tp.Controls.AddRange(new Control[] { _cmbDup, _btnScanDup, _btnDelDup, _lblDup, _lvDup });
+        _btnSelDup.Click  += (_, _) => SelectExtraCopies();
+        _btnDelDup.Click  += async (_, _) => await DeleteDuplicates();
+        tp.Controls.AddRange(new Control[] { _cmbDup, _btnScanDup, _btnSelDup, _btnDelDup, _lblDup, _lvDup });
     }
 
     private async Task ScanDup()
@@ -162,7 +164,7 @@ public partial class MainForm
 
         _lvDup.Items.Clear(); _lblDup.Text = Loc.T("scanning");
         var cts = _dupCts = new CancellationTokenSource();
-        _btnScanDup.Text = Loc.T("stop"); _btnDelDup.Enabled = _cmbDup.Enabled = false;
+        _btnScanDup.Text = Loc.T("stop"); _btnSelDup.Enabled = _btnDelDup.Enabled = _cmbDup.Enabled = false;
         var prog = new Progress<(DupStage stage, long count)>(p =>
         {
             if (_dupCts != cts) return;
@@ -173,7 +175,7 @@ public partial class MainForm
         try { res = await Task.Run(() => DuplicateFinder.Find(drive, 1_048_576, cts.Token, prog), cts.Token); }
         catch (OperationCanceledException) { stopped = true; }
         catch (Exception ex) { Logger.Log($"Duplicate scan failed: {ex}"); }
-        finally { _dupCts = null; cts.Dispose(); _btnScanDup.Text = Loc.T("scan"); _btnDelDup.Enabled = _cmbDup.Enabled = true; }
+        finally { _dupCts = null; cts.Dispose(); _btnScanDup.Text = Loc.T("scan"); _btnSelDup.Enabled = _btnDelDup.Enabled = _cmbDup.Enabled = true; }
 
         if (stopped) { _lblDup.Text = Loc.T("scanStopped"); return; }
         if (res == null) { _lblDup.Text = Loc.T("scanFailed"); return; }
@@ -196,28 +198,113 @@ public partial class MainForm
         _lblDup.Text = res.Count == 0 ? Loc.T("noItems") : string.Format(Loc.T("dupSummary"), res.Count, Theme.FormatSize(wasted));
     }
 
+    /// <summary>يحدد كل النسخ الزائدة ويخلّي نسخة وحدة من كل مجموعة (المختارة بـ PickKeeper).</summary>
+    private void SelectExtraCopies()
+    {
+        _lvDup.BeginUpdate();
+        foreach (ListViewItem it in _lvDup.Items) it.Selected = false;
+        foreach (var grp in _lvDup.Items.Cast<ListViewItem>().Where(i => i.Tag is int).GroupBy(i => (int)i.Tag!))
+        {
+            string keep = DuplicateFinder.PickKeeper(grp.Select(i => i.SubItems[3].Text));
+            foreach (var it in grp) it.Selected = it.SubItems[3].Text != keep;
+        }
+        _lvDup.EndUpdate();
+        _lvDup.Focus();
+        if (_lvDup.SelectedItems.Count > 0) _lvDup.SelectedItems[0].EnsureVisible();
+    }
+
+    /// <summary>
+    /// حذف المكرّرات بأمان: كل ملف محدد يتقارن بايت ببايت (الآن، مو من نتيجة الفحص) مع نسخة
+    /// غير محددة من نفس المجموعة. إذا ما تطابق حرفياً أو النسخة الباقية اختفت، ما ينحذف.
+    /// والحذف يروح لسلة المحذوفات حتى ينرجع إذا احتاجه.
+    /// </summary>
+    private async Task DeleteDuplicates()
+    {
+        if (_lvDup.SelectedItems.Count == 0) return;
+        var all = _lvDup.Items.Cast<ListViewItem>().Where(i => i.Tag is int).ToList();
+        var selected = _lvDup.SelectedItems.Cast<ListViewItem>().Where(i => i.Tag is int).ToList();
+
+        // إذا تحدّدت كل نسخ مجموعة، نبقي وحدة منها
+        int kept = 0;
+        foreach (var grp in selected.GroupBy(i => (int)i.Tag!).ToList())
+            if (grp.Count() >= all.Count(i => (int)i.Tag! == grp.Key))
+            {
+                string keep = DuplicateFinder.PickKeeper(grp.Select(i => i.SubItems[3].Text));
+                selected.Remove(grp.First(i => i.SubItems[3].Text == keep)); kept++;
+            }
+        int blocked = selected.RemoveAll(i => SafePaths.IsProtected(i.SubItems[3].Text));
+
+        // نسخ المرجع لكل مجموعة = النسخ غير المحددة
+        var keepers = all.Except(selected).GroupBy(i => (int)i.Tag!)
+                         .ToDictionary(g => g.Key, g => g.Select(i => i.SubItems[3].Text).ToList());
+        var jobs = selected.Select(i => (item: i, path: i.SubItems[3].Text,
+                                         refs: keepers.GetValueOrDefault((int)i.Tag!) ?? new List<string>())).ToList();
+
+        _btnScanDup.Enabled = _btnSelDup.Enabled = _btnDelDup.Enabled = false;
+        var prog = new Progress<int>(n => _lblDup.Text = string.Format(Loc.T("verifying"), n, jobs.Count));
+        List<(ListViewItem item, string path, string keeper)> verified;
+        try
+        {
+            verified = await Task.Run(() =>
+            {
+                var ok = new List<(ListViewItem, string, string)>();
+                int n = 0;
+                foreach (var j in jobs)
+                {
+                    ((IProgress<int>)prog).Report(++n);
+                    var match = j.refs.FirstOrDefault(r => DuplicateFinder.SameContent(j.path, r));
+                    if (match != null) ok.Add((j.item, j.path, match));
+                }
+                return ok;
+            });
+        }
+        finally { _btnScanDup.Enabled = _btnSelDup.Enabled = _btnDelDup.Enabled = true; }
+
+        int unverified = jobs.Count - verified.Count;
+        long bytes = verified.Sum(v => { try { return new FileInfo(v.path).Length; } catch { return 0L; } });
+        _lblDup.Text = string.Format(Loc.T("verifiedCount"), verified.Count, jobs.Count);
+
+        string notes = (kept > 0 ? "\n\n" + string.Format(Loc.T("keptOne"), kept) : "")
+                     + (blocked > 0 ? "\n\n" + string.Format(Loc.T("blockedSys"), blocked) : "")
+                     + (unverified > 0 ? "\n\n" + string.Format(Loc.T("dupNotVerified"), unverified) : "");
+        if (verified.Count == 0)
+        {
+            MessageBox.Show(Loc.T("nothingToDelete") + notes, Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (MessageBox.Show(string.Format(Loc.T("confirmDupDelete"), verified.Count, Theme.FormatSize(bytes)) + notes,
+                Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+
+        int failed = 0;
+        foreach (var (it, path, keeper) in verified)
+        {
+            try
+            {
+                // تأكيد أخير لحظة الحذف: النسخة الباقية لازم تكون بعدها موجودة
+                if (!File.Exists(keeper)) { failed++; continue; }
+                File.SetAttributes(path, FileAttributes.Normal);
+                Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path,
+                    Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                Logger.Log($"Duplicate recycled: {path} (identical to {keeper})");
+                it.Remove();
+            }
+            catch (Exception ex) { failed++; Logger.Log($"Delete {path} failed: {ex.Message}"); }
+        }
+        UpdateHeader();
+        if (failed > 0)
+            MessageBox.Show(string.Format(Loc.T("deleteSomeFailed"), failed), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+
     // حذف الملفات المحددة (عمود المسار = pathCol)
     private void DeleteFromList(ListView lv, int pathCol)
     {
         if (lv.SelectedItems.Count == 0) return;
         var selected = lv.SelectedItems.Cast<ListViewItem>().ToList();
 
-        // المكرّرات: إذا تحدّدت كل نسخ مجموعة، نبقي أول نسخة حتى ما يضيع الملف نهائياً
-        int kept = 0;
-        if (lv == _lvDup)
-        {
-            foreach (var grp in selected.Where(i => i.Tag is int).GroupBy(i => (int)i.Tag!).ToList())
-            {
-                int total = lv.Items.Cast<ListViewItem>().Count(i => i.Tag is int g && g == grp.Key);
-                if (grp.Count() >= total) { selected.Remove(grp.First()); kept++; }
-            }
-        }
-
         // ملفات النظام (Windows، Program Files...) ما تنحذف من هنا أبداً
         int blocked = selected.RemoveAll(i => SafePaths.IsProtected(i.SubItems[pathCol].Text));
 
-        string notes = (kept > 0 ? "\n\n" + string.Format(Loc.T("keptOne"), kept) : "")
-                     + (blocked > 0 ? "\n\n" + string.Format(Loc.T("blockedSys"), blocked) : "");
+        string notes = blocked > 0 ? "\n\n" + string.Format(Loc.T("blockedSys"), blocked) : "";
         if (selected.Count == 0)
         {
             MessageBox.Show(Loc.T("nothingToDelete") + notes, Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -459,7 +546,7 @@ public partial class MainForm
         _btnScanLarge.Text = Loc.T(_largeCts != null ? "stop" : "scan"); _btnDelLarge.Text = Loc.T("deleteSel");
         _lgName.Text = Loc.T("colName"); _lgSize.Text = Loc.T("colSize"); _lgPath.Text = Loc.T("colPath");
 
-        _btnScanDup.Text = Loc.T(_dupCts != null ? "stop" : "scan"); _btnDelDup.Text = Loc.T("deleteSel");
+        _btnScanDup.Text = Loc.T(_dupCts != null ? "stop" : "scan"); _btnSelDup.Text = Loc.T("selectExtras"); _btnDelDup.Text = Loc.T("deleteSel");
         _dName.Text = Loc.T("colName"); _dSize.Text = Loc.T("colSize"); _dCopies.Text = Loc.T("colCount"); _dPath.Text = Loc.T("colPath");
 
         _btnRefStartup.Text = Loc.T("refresh"); _btnEnStartup.Text = Loc.T("enableItem"); _btnDisStartup.Text = Loc.T("disableItem");
