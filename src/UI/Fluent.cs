@@ -59,6 +59,7 @@ internal static class Fluent
         IcMin = "\uE921", IcMax = "\uE922", IcRestore = "\uE923", IcClose = "\uE8BB", IcBolt = "\uE945",
         IcDrive = "\uEDA2", IcChip = "\uE950", IcRam = "\uE964", IcRefresh = "\uE72C", IcEnd = "\uE711",
         IcPause = "\uE769", IcPlay = "\uE768", IcSearch = "\uE721", IcFolder = "\uE838";
+    public const string IcClear = IcEnd;   // X: مسح البحث
 }
 
 /// <summary>
@@ -521,10 +522,16 @@ internal sealed class CommandBar : Panel
     }
 }
 
-/// <summary>مربع بحث بنمط ويندوز 11: حواف مدوّرة، أيقونة بحث، وخط بلون التمييز بالأسفل عند الكتابة.</summary>
+/// <summary>
+/// مربع بحث بنمط ويندوز 11: حواف مدوّرة، أيقونة بحث، خط بلون التمييز بالأسفل عند الكتابة،
+/// وزر X يمسح البحث (يبين بس إذا بيه نص). Esc يمسح أيضاً.
+/// </summary>
 internal sealed class SearchBox : Panel
 {
     public TextBox Box { get; }
+    private readonly SearchClearButton _clear = new() { Visible = false };
+    private readonly ToolTip _tips = new();
+    private const int ClearW = 30;
 
     public SearchBox()
     {
@@ -535,7 +542,21 @@ internal sealed class SearchBox : Panel
         Height = 32;
         Box.GotFocus += (_, _) => Invalidate();
         Box.LostFocus += (_, _) => Invalidate();
+        Box.TextChanged += (_, _) =>
+        {
+            bool has = Box.TextLength > 0;
+            if (has && !_clear.Visible) { _clear.AccessibleName = Loc.T("clearSearch"); _tips.SetToolTip(_clear, Loc.T("clearSearch")); }
+            _clear.Visible = has;
+        };
+        Box.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Escape || Box.TextLength == 0) return;
+            Box.Clear();
+            e.Handled = e.SuppressKeyPress = true;
+        };
+        _clear.Click += (_, _) => { Box.Clear(); Box.Focus(); };
         Controls.Add(Box);
+        Controls.Add(_clear);
         Cursor = Cursors.IBeam;
         Click += (_, _) => Box.Focus();
     }
@@ -546,7 +567,9 @@ internal sealed class SearchBox : Panel
         if (Box is null) return;   // تغيير الحجم داخل المنشئ يجي قبل إنشاء الحقل
         bool rtl = Loc.IsRtl;
         int bh = Box.PreferredHeight, iconW = 34;
-        Box.Bounds = new Rectangle(rtl ? 10 : iconW, (Height - bh) / 2, Width - iconW - 10, bh);
+        // البحث بالبداية، وزر المسح بالنهاية (المساحة محجوزة دائماً حتى النص ما يتحرك لما يبين الزر)
+        _clear.Bounds = new Rectangle(rtl ? 3 : Width - ClearW - 3, 3, ClearW, Height - 6);
+        Box.Bounds = new Rectangle(rtl ? ClearW + 6 : iconW, (Height - bh) / 2, Width - iconW - ClearW - 6, bh);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -563,5 +586,37 @@ internal sealed class SearchBox : Panel
         if (Box.Focused)
             using (var a = new SolidBrush(Theme.Accent)) g.FillRectangle(a, 3, Height - 3, Width - 6, 2);
         Fluent.Glyph(g, Fluent.IcSearch, 10f, new Rectangle(Loc.IsRtl ? Width - 30 : 8, 0, 20, Height), Theme.Muted);
+    }
+}
+
+/// <summary>زر X صغير داخل مربع البحث: رمادي، ويتلوّن لما يمر عليه الماوس.</summary>
+internal sealed class SearchClearButton : Control
+{
+    private bool _hover;
+
+    public SearchClearButton()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+               | ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.Selectable, false);
+        Cursor = Cursors.Hand;
+        AccessibleRole = AccessibleRole.PushButton;
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? Theme.Gray);
+        if (_hover)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using var b = new SolidBrush(Theme.GrayH);
+            using var p = Fluent.Round(new RectangleF(1, 1, Width - 2, Height - 2), 4);
+            g.FillPath(b, p);
+        }
+        Fluent.Glyph(g, Fluent.IcClear, 8f, ClientRectangle, _hover ? Theme.TextCol : Theme.Muted);
     }
 }

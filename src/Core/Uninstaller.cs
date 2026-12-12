@@ -467,6 +467,7 @@ public static partial class Uninstaller
                     case LeftoverKind.File:
                         if (!IsShortcutFile(it.Path)) { failed++; Logger.Log($"Leftover skipped (not a shortcut): {it.Path}"); break; }
                         if (File.Exists(it.Path)) { File.SetAttributes(it.Path, FileAttributes.Normal); File.Delete(it.Path); freed += it.Size; }
+                        Logger.Log($"Leftover removed: shortcut {it.Path}");
                         removed++;
                         RemoveEmptyParents(it.Path);
                         break;

@@ -248,10 +248,18 @@ public partial class MainForm
     /// <summary>الحجم: المقاس فعلياً من مجلد التثبيت إذا انقاس، وإلا تقدير البرنامج نفسه بالرجستري.</summary>
     private long AppSizeKb(InstalledApp a) => _folderSize.TryGetValue(a.RegKeyPath, out var b) && b > 0 ? b / 1024 : a.SizeKb;
 
+    /// <summary>سطر الحالة بجانب البحث: رسالة العملية الجارية، أو (null) عدد البرامج حسب البحث.</summary>
     private void SetUninStatus(string? text)
     {
-        _lblUnin.Text = text ?? F("appsCount", _apps.Count);
         _lblUnin.Tag = text == null ? "count" : null;
+        if (text == null)
+        {
+            int shown = _lvApps.Items.Count;
+            text = _appSearch.TextLength == 0 ? F("appsCount", _apps.Count)
+                 : shown == 0 ? Loc.T("appsNoMatch")
+                 : F("appsFiltered", shown, _apps.Count);
+        }
+        _lblUnin.Text = text;
     }
 
     private void SetUninBusy(bool busy)
@@ -623,6 +631,7 @@ public partial class MainForm
         _fillingLeft = false;
         ShowLeftoverState();
         UpdateHeader();
+        if (gone.Any(l => l.Reason == LeftoverReason.UninstallEntry)) await RefreshApps();
 
         bool complete = app != null && r.Failed == 0 && r.AtRestart == 0 && _lvLeft.Items.Count == 0;
         string text = complete ? F("rmDoneAll", L(app!.Name)) : F("rmDoneCount", r.Removed);
@@ -646,6 +655,14 @@ public partial class MainForm
         else if (l.Kind == LeftoverKind.File && File.Exists(l.Path)) OpenLocation(l.Path);
     }
 
+    private void CheckAllLeftovers(bool on)
+    {
+        _fillingLeft = true;
+        foreach (ListViewItem it in _lvLeft.Items) it.Checked = on;
+        _fillingLeft = false;
+        UpdateLeftSummary();
+    }
+
     // ============================ القوائم المنبثقة ============================
     private ContextMenuStrip AppMenu()
     {
@@ -667,6 +684,9 @@ public partial class MainForm
     private ContextMenuStrip LeftoverMenu()
     {
         var open = new ToolStripMenuItem(); var copy = new ToolStripMenuItem();
+        var all = new ToolStripMenuItem(); var none = new ToolStripMenuItem();
+        all.Click += (_, _) => CheckAllLeftovers(true);
+        none.Click += (_, _) => CheckAllLeftovers(false);
         open.Click += (_, _) => OpenLeftover();
         copy.Click += (_, _) =>
         {
@@ -674,13 +694,16 @@ public partial class MainForm
             if (text.Count > 0) try { Clipboard.SetText(string.Join(Environment.NewLine, text)); } catch { }
         };
         var menu = new ContextMenuStrip();
-        menu.Items.AddRange(new ToolStripItem[] { open, copy });
+        menu.Items.AddRange(new ToolStripItem[] { open, copy, new ToolStripSeparator(), all, none });
         menu.Opening += (_, e) =>
         {
             open.Text = Loc.T("openLocation"); copy.Text = Loc.T("copyPath");
+            all.Text = Loc.T("checkAll"); none.Text = Loc.T("checkNone");
             var l = _lvLeft.SelectedItems.Count > 0 ? _lvLeft.SelectedItems[0].Tag as Leftover : null;
             open.Enabled = l?.Kind is LeftoverKind.Directory or LeftoverKind.File;
-            e.Cancel = l == null;
+            copy.Enabled = l != null;
+            all.Enabled = none.Enabled = !_uninBusy;
+            e.Cancel = _lvLeft.Items.Count == 0;
         };
         return menu;
     }

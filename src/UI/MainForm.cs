@@ -277,6 +277,17 @@ public partial class MainForm : Form
         }
     }
 
+    /// <summary>Ctrl+F ينقل للبحث بالصفحة المفتوحة (إلغاء التثبيت أو العمليات) ويحدد النص.</summary>
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == (Keys.Control | Keys.F))
+        {
+            TextBox? box = _tpUninstall.Visible ? _appSearch : _tpProc.Visible ? _procSearch : null;
+            if (box != null) { box.Focus(); box.SelectAll(); return true; }
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
     private void ShowSection(int index)
     {
         for (int i = 0; i < _sections.Count; i++)
