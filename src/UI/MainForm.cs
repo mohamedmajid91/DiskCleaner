@@ -998,11 +998,11 @@ public partial class MainForm : Form
         bool accepted = false;   // بعد ما يوافق المستخدم، نعرض الفشل حتى بالفحص التلقائي
         try
         {
-            string? latest = await Updater.GetLatestVersionAsync();
-            if (latest == null) { if (announce) FluentDialog.Show(Loc.T("updFail"), Loc.T("updTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-            if (!(Version.TryParse(latest, out var lv) && Version.TryParse(App.Version, out var cv) && lv > cv))
+            var (ok, release) = await Updater.CheckAsync();
+            if (!ok) { if (announce) FluentDialog.Show(Loc.T("updFail"), Loc.T("updTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (release == null)
             { if (announce) FluentDialog.Show(Loc.T("updLatest"), Loc.T("updTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            if (FluentDialog.Show($"{Loc.T("updAvail")}: {latest}\n\n{Loc.T("updInstall")}", Loc.T("updTitle"), MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;
+            if (FluentDialog.Show($"{Loc.T("updAvail")}: {release.Version}\n\n{Loc.T("updInstall")}", Loc.T("updTitle"), MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;
             accepted = true;
 
             string exe = App.ExePath;
@@ -1014,8 +1014,8 @@ public partial class MainForm : Form
             _progress.Maximum = 100; _progress.Value = 0; _progress.Visible = true; _status.Text = Loc.T("downloading");
             var progress = new Progress<int>(p => { _progress.Value = Math.Clamp(p, 0, 100); _status.Text = $"{Loc.T("downloading")} {p}%"; });
             // ينزّل بجانب الـ exe ويتحقّق من SHA-256 قبل أي تشغيل
-            string newExe = await Updater.DownloadVerifiedAsync(progress);
-            _status.Text = Loc.T("updReady"); Logger.Log($"Update {App.Version} -> {latest}");
+            string newExe = await Updater.DownloadVerifiedAsync(release, progress);
+            _status.Text = Loc.T("updReady"); Logger.Log($"Update {App.Version} -> {release.Version}");
             Updater.ApplyAndRestart(newExe);
             Close();
         }

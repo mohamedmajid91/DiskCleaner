@@ -1,47 +1,109 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace DiskCleaner.Services;
 
 /// <summary>
-/// تحديث ذاتي: يقارن الإصدار، ينزّل النسخة الجديدة بجانب الـ exe، يتحقّق من بصمتها SHA-256
-/// (من ملف DiskCleaner.exe.sha256 بنفس الإصدار)، ثم يستبدل نفسه ويعيد التشغيل.
+/// تحديث ذاتي: ياخذ رقم آخر إصدار منشور على GitHub وروابط ملفاته من نفس الإصدار، ينزّل النسخة الجديدة
+/// بجانب الـ exe، يتحقّق من بصمتها SHA-256 (من DiskCleaner.exe.sha256 بنفس الإصدار)، ثم يستبدل نفسه ويعيد التشغيل.
 /// ما يُستخدم أي مجلد يگدر يكتب بيه مستخدم عادي، فما يصير برنامج ثاني يبدّل الملف قبل ما نشغّله كمدير.
 /// </summary>
 public static class Updater
 {
-    private static string VersionUrl => $"https://raw.githubusercontent.com/{App.RepoOwner}/{App.RepoName}/main/version.txt";
-    private static string ExeUrl     => $"https://github.com/{App.RepoOwner}/{App.RepoName}/releases/latest/download/DiskCleaner.exe";
-    private static string HashUrl    => ExeUrl + ".sha256";
+    private const string ExeName = "DiskCleaner.exe";
+    private static string Repo       => $"{App.RepoOwner}/{App.RepoName}";
+    private static string ApiUrl     => $"https://api.github.com/repos/{Repo}/releases/latest";
+    private static string VersionUrl => $"https://raw.githubusercontent.com/{Repo}/main/version.txt";
+    private static string AssetUrl(string version, string file) => $"https://github.com/{Repo}/releases/download/v{version}/{file}";
 
     private static string NewPath => App.ExePath + ".new";
     private static string OldPath => App.ExePath + ".old";
 
-    /// <summary>يرجّع أحدث إصدار من GitHub، أو null عند الفشل.</summary>
-    public static async Task<string?> GetLatestVersionAsync()
+    /// <summary>إصدار منشور: رقمه، ورابط الملف ورابط بصمته من نفس الإصدار.</summary>
+    public sealed record ReleaseInfo(string Version, string ExeUrl, string HashUrl);
+
+    /// <summary>
+    /// يفحص التحديثات. Ok=false إذا فشل الفحص؛ Newer=null إذا النسخة الحالية هي الأحدث.
+    /// الرقم والملف ينوخذون من نفس الإصدار، فما يصير نعرض رقم جديد وننزّل ملف قديم
+    /// (مثل لما version.txt يتحدّث قبل ما يخلص بناء الإصدار).
+    /// </summary>
+    public static async Task<(bool Ok, ReleaseInfo? Newer)> CheckAsync()
     {
-        try
+        using var http = NewClient(TimeSpan.FromSeconds(10));
+        ReleaseInfo? latest;
+        try { latest = await FromApiAsync(http); }
+        catch (Exception ex)
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-            return (await http.GetStringAsync(VersionUrl)).Trim();
+            // واجهة GitHub إلها حد طلبات لكل عنوان IP؛ إذا فشلت نرجع لـ version.txt
+            Logger.Log($"Release API failed ({ex.Message}); trying version.txt");
+            try { latest = await FromVersionFileAsync(http); }
+            catch (Exception ex2) { Logger.Log($"Update check failed: {ex2.Message}"); return (false, null); }
         }
-        catch (Exception ex) { Logger.Log($"Update check failed: {ex.Message}"); return null; }
+        if (latest == null) return (true, null);
+        bool newer = Version.TryParse(latest.Version, out var lv) && Version.TryParse(App.Version, out var cv) && lv > cv;
+        return (true, newer ? latest : null);
+    }
+
+    /// <summary>آخر إصدار من واجهة GitHub. يرجّع null إذا ملفاته بعدها ما انرفعت.</summary>
+    private static async Task<ReleaseInfo?> FromApiAsync(HttpClient http)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, ApiUrl);
+        req.Headers.Accept.ParseAdd("application/vnd.github+json");
+        using var resp = await http.SendAsync(req);
+        resp.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var root = doc.RootElement;
+        string version = (root.GetProperty("tag_name").GetString() ?? "").TrimStart('v', 'V');
+        string? exe = null, hash = null;
+        foreach (var a in root.GetProperty("assets").EnumerateArray())
+        {
+            if (a.TryGetProperty("state", out var st) && st.GetString() != "uploaded") continue;
+            string name = a.GetProperty("name").GetString() ?? "";
+            string? url = a.GetProperty("browser_download_url").GetString();
+            if (name.Equals(ExeName, StringComparison.OrdinalIgnoreCase)) exe = url;
+            else if (name.Equals(ExeName + ".sha256", StringComparison.OrdinalIgnoreCase)) hash = url;
+        }
+        if (exe == null || hash == null) { Logger.Log($"Release v{version} has no files yet"); return null; }
+        return new ReleaseInfo(version, exe, hash);
     }
 
     /// <summary>
-    /// ينزّل النسخة الجديدة إلى "&lt;exe&gt;.new" ويتحقّق من بصمتها. عند أي فشل (ومنه عدم تطابق البصمة)
+    /// الطريقة الاحتياطية: الرقم من version.txt والملفات من إصدار بنفس الرقم.
+    /// يرجّع null إذا هذا الإصدار بعده ما انبنى.
+    /// </summary>
+    private static async Task<ReleaseInfo?> FromVersionFileAsync(HttpClient http)
+    {
+        string version = (await http.GetStringAsync(VersionUrl)).Trim();
+        var info = new ReleaseInfo(version, AssetUrl(version, ExeName), AssetUrl(version, ExeName + ".sha256"));
+        using var resp = await http.GetAsync(info.HashUrl);   // ملف صغير يأكد إن الإصدار موجود
+        if (resp.StatusCode == HttpStatusCode.NotFound) { Logger.Log($"Release v{version} is not published yet"); return null; }
+        resp.EnsureSuccessStatusCode();
+        return info;
+    }
+
+    private static HttpClient NewClient(TimeSpan timeout)
+    {
+        var http = new HttpClient { Timeout = timeout };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd($"DiskCleaner/{App.Version}");   // واجهة GitHub ترفض الطلب بدونه
+        return http;
+    }
+
+    /// <summary>
+    /// ينزّل الإصدار المعطى إلى "&lt;exe&gt;.new" ويتحقّق من بصمته. عند أي فشل (ومنه عدم تطابق البصمة)
     /// يحذف الملف ويرمي استثناء. يرجّع مسار الملف المتحقَّق منه.
     /// </summary>
-    public static async Task<string> DownloadVerifiedAsync(IProgress<int>? progress, CancellationToken ct = default)
+    public static async Task<string> DownloadVerifiedAsync(ReleaseInfo release, IProgress<int>? progress, CancellationToken ct = default)
     {
         string dest = NewPath;
-        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        string expected = ParseHash(await http.GetStringAsync(HashUrl, ct));
+        using var http = NewClient(TimeSpan.FromMinutes(10));
+        string expected = ParseHash(await http.GetStringAsync(release.HashUrl, ct));
         try
         {
-            using (var resp = await http.GetAsync(ExeUrl, HttpCompletionOption.ResponseHeadersRead, ct))
+            using (var resp = await http.GetAsync(release.ExeUrl, HttpCompletionOption.ResponseHeadersRead, ct))
             {
                 resp.EnsureSuccessStatusCode();
                 long total = resp.Content.Headers.ContentLength ?? -1L;
