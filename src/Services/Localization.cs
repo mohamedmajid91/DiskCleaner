@@ -258,6 +258,7 @@ public static class Loc
         ["comparedFiles"]    = ("Comparing... {0} files", "جاري المقارنة... {0} ملف"),
         ["dupSummary"]       = ("{0} duplicate groups · {1} can be freed", "{0} مجموعة مكرّرة · تگدر توفّر {1}"),
         ["selectExtras"]     = ("Select extra copies", "تحديد النسخ الزائدة"),
+        ["extrasSelected"]   = ("{0} extra copies selected ({1}) · the green copy in each group is kept", "تحددت {0} نسخة زائدة ({1}) · النسخة الخضراء بكل مجموعة راح تنبقى"),
         ["verifying"]        = ("Verifying byte by byte... {0}/{1}", "جاري التحقق بايت ببايت... {0}/{1}"),
         ["verifiedCount"]    = ("{0} of {1} confirmed identical", "{0} من {1} متطابقة تماماً"),
         ["confirmDupDelete"] = ("{0} file(s) ({1}) were compared byte by byte and are exactly identical to a copy that will be kept.\n\nMove them to the Recycle Bin?", "{0} ملف ({1}) تمت مقارنتهم بايت ببايت وطلعوا مطابقين حرفياً لنسخة راح تنبقى.\n\nأنقلهم لسلة المحذوفات؟"),

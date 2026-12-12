@@ -93,6 +93,15 @@ public partial class MainForm
         catch (Exception ex) { Logger.Log($"Open location failed: {ex.Message}"); }
     }
 
+    /// <summary>سطر الحالة تحت الأزرار بعرض القائمة كامل، حتى ما ينقص النص.</summary>
+    private static Label MakeStatusLabel() => new()
+    {
+        ForeColor = Theme.Muted, Location = new(4, 44), Size = new(ListW, 20), AutoEllipsis = true,
+        Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+    };
+
+    private readonly Dictionary<int, long> _dupSize = new();   // رقم المجموعة ← حجم الملف
+
     // ============================ الملفات الكبيرة ============================
     private void BuildLargeTab(Panel tp)
     {
@@ -100,9 +109,10 @@ public partial class MainForm
         FillDrives(_cmbLarge);
         _btnScanLarge = MakeBtn(102, 8, 110, Theme.Accent, Theme.AccentH); _btnScanLarge.Size = new(110, 30);
         _btnDelLarge  = MakeBtn(220, 8, 150, Theme.Gray, Theme.GrayH);    _btnDelLarge.Size = new(150, 30);
-        _lblLarge = new Label { ForeColor = Theme.Muted, Location = new(380, 14), Size = new(348, 20), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
-        _lvLarge = MakeList(4, 46, ListW, 556); StyleList(_lvLarge);
-        _lgName = _lvLarge.Columns.Add("Name", 220); _lgSize = _lvLarge.Columns.Add("Size", 100); _lgPath = _lvLarge.Columns.Add("Path", 380);
+        _lblLarge = MakeStatusLabel();
+        _lvLarge = MakeList(4, 68, ListW, 534); StyleList(_lvLarge);
+        _lgName = _lvLarge.Columns.Add("Name", 240); _lgSize = _lvLarge.Columns.Add("Size", 90); _lgPath = _lvLarge.Columns.Add("Path", 380);
+        Theme.FillLastColumn(_lvLarge);
         Theme.EnableSorting(_lvLarge);
         AttachFileMenu(_lvLarge, 2);
         _btnScanLarge.Click += async (_, _) => await ScanLarge();
@@ -147,9 +157,11 @@ public partial class MainForm
         _btnScanDup = MakeBtn(102, 8, 110, Theme.Accent, Theme.AccentH); _btnScanDup.Size = new(110, 30);
         _btnSelDup  = MakeBtn(220, 8, 170, Theme.Gray, Theme.GrayH);    _btnSelDup.Size = new(170, 30);
         _btnDelDup  = MakeBtn(398, 8, 130, Theme.Gray, Theme.GrayH);    _btnDelDup.Size = new(130, 30);
-        _lblDup = new Label { ForeColor = Theme.Muted, Location = new(536, 14), Size = new(192, 20), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
-        _lvDup = MakeList(4, 46, ListW, 556); StyleList(_lvDup);
-        _dName = _lvDup.Columns.Add("Name", 220); _dSize = _lvDup.Columns.Add("Size", 90); _dCopies = _lvDup.Columns.Add("Copies", 70); _dPath = _lvDup.Columns.Add("Path", 320);
+        _lblDup = MakeStatusLabel();
+        _lvDup = MakeList(4, 68, ListW, 534); StyleList(_lvDup);
+        _dName = _lvDup.Columns.Add("Name", 240); _dSize = _lvDup.Columns.Add("Size", 80); _dCopies = _lvDup.Columns.Add("Copies", 60); _dPath = _lvDup.Columns.Add("Path", 320);
+        _dCopies.TextAlign = HorizontalAlignment.Center;
+        Theme.FillLastColumn(_lvDup);
         AttachFileMenu(_lvDup, 3);   // بدون ترتيب: القائمة مرتّبة كمجموعات
         _btnScanDup.Click += async (_, _) => await ScanDup();
         _btnSelDup.Click  += (_, _) => SelectExtraCopies();
@@ -162,7 +174,7 @@ public partial class MainForm
         if (_dupCts != null) { _dupCts.Cancel(); return; }
         if (_cmbDup.SelectedItem is not string drive) return;
 
-        _lvDup.Items.Clear(); _lblDup.Text = Loc.T("scanning");
+        _lvDup.Items.Clear(); _dupSize.Clear(); _lblDup.Text = Loc.T("scanning");
         var cts = _dupCts = new CancellationTokenSource();
         _btnScanDup.Text = Loc.T("stop"); _btnSelDup.Enabled = _btnDelDup.Enabled = _cmbDup.Enabled = false;
         var prog = new Progress<(DupStage stage, long count)>(p =>
@@ -184,18 +196,39 @@ public partial class MainForm
         foreach (var g in res)
         {
             groupId++;
+            _dupSize[groupId] = g.Size;
             foreach (var f in g.Files)
             {
                 // Tag = رقم المجموعة: حتى الحذف يبقي نسخة وحدة على الأقل من كل مجموعة
                 var it = new ListViewItem(Path.GetFileName(f)) { Tag = groupId };
                 it.SubItems.Add(Theme.FormatSize(g.Size)); it.SubItems.Add(g.Files.Count.ToString()); it.SubItems.Add(f);
-                if (groupId % 2 == 0) it.BackColor = Color.FromArgb(50, 53, 58);   // تمييز المجموعات بالتناوب
                 _lvDup.Items.Add(it);
             }
         }
         _lvDup.EndUpdate();
-        long wasted = res.Sum(g => g.Wasted);
-        _lblDup.Text = res.Count == 0 ? Loc.T("noItems") : string.Format(Loc.T("dupSummary"), res.Count, Theme.FormatSize(wasted));
+        TidyDupList();
+    }
+
+    /// <summary>
+    /// يرتّب القائمة: يشيل المجموعات اللي بقت بيها نسخة وحدة (ما عادت مكرّرة)، يحدّث عدد النسخ،
+    /// يعيد تلوين المجموعات بالتناوب، ويحدّث الملخّص.
+    /// </summary>
+    private void TidyDupList()
+    {
+        _lvDup.BeginUpdate();
+        var groups = _lvDup.Items.Cast<ListViewItem>().Where(i => i.Tag is int).GroupBy(i => (int)i.Tag!).ToList();
+        int shown = 0; long wasted = 0;
+        foreach (var g in groups)
+        {
+            var items = g.ToList();
+            if (items.Count < 2) { foreach (var it in items) it.Remove(); continue; }
+            shown++;
+            wasted += _dupSize.GetValueOrDefault(g.Key) * (items.Count - 1);
+            var back = shown % 2 == 0 ? Color.FromArgb(52, 55, 61) : Theme.Panel;   // تمييز المجموعات بالتناوب
+            foreach (var it in items) { it.SubItems[2].Text = items.Count.ToString(); it.BackColor = back; }
+        }
+        _lvDup.EndUpdate();
+        _lblDup.Text = shown == 0 ? Loc.T("noItems") : string.Format(Loc.T("dupSummary"), shown, Theme.FormatSize(wasted));
     }
 
     /// <summary>يحدد كل النسخ الزائدة ويخلّي نسخة وحدة من كل مجموعة (المختارة بـ PickKeeper).</summary>
@@ -206,9 +239,16 @@ public partial class MainForm
         foreach (var grp in _lvDup.Items.Cast<ListViewItem>().Where(i => i.Tag is int).GroupBy(i => (int)i.Tag!))
         {
             string keep = DuplicateFinder.PickKeeper(grp.Select(i => i.SubItems[3].Text));
-            foreach (var it in grp) it.Selected = it.SubItems[3].Text != keep;
+            foreach (var it in grp)
+            {
+                bool isKeep = it.SubItems[3].Text == keep;
+                it.Selected = !isKeep;
+                it.ForeColor = isKeep ? Theme.Keep : Theme.TextCol;
+            }
         }
         _lvDup.EndUpdate();
+        long extra = _lvDup.SelectedItems.Cast<ListViewItem>().Sum(i => _dupSize.GetValueOrDefault((int)i.Tag!));
+        _lblDup.Text = string.Format(Loc.T("extrasSelected"), _lvDup.SelectedItems.Count, Theme.FormatSize(extra));
         _lvDup.Focus();
         if (_lvDup.SelectedItems.Count > 0) _lvDup.SelectedItems[0].EnsureVisible();
     }
@@ -290,6 +330,7 @@ public partial class MainForm
             }
             catch (Exception ex) { failed++; Logger.Log($"Delete {path} failed: {ex.Message}"); }
         }
+        TidyDupList();
         UpdateHeader();
         if (failed > 0)
             MessageBox.Show(string.Format(Loc.T("deleteSomeFailed"), failed), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);

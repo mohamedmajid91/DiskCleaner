@@ -19,6 +19,7 @@ public static class Theme
     public static Color TextCol = Color.White;
     public static Color Muted   = Color.FromArgb(150, 156, 166);
     public static Color Link    = Color.FromArgb(96, 165, 240);
+    public static Color Keep    = Color.FromArgb(110, 205, 140); // نسخة باقية (المكرّرات)
 
     public static readonly Font Main = new("Segoe UI", 10F);
     public static readonly Font Bold = new("Segoe UI", 11F, FontStyle.Bold);
@@ -66,6 +67,20 @@ public static class Theme
     /// <summary>
     /// قائمة غامقة بالكامل: رؤوس الأعمدة (كانت بيضاء) وأشرطة التمرير. على ويندوز قديم يرجع للشكل العادي بدون مشاكل.
     /// </summary>
+    /// <summary>آخر عمود (المسار) ياخذ العرض المتبقي، حتى ما يبقى فراغ أو ينقص المسار بدون داعي.</summary>
+    public static void FillLastColumn(ListView lv)
+    {
+        void Fit()
+        {
+            if (lv.Columns.Count == 0) return;
+            int used = 0;
+            for (int i = 0; i < lv.Columns.Count - 1; i++) used += lv.Columns[i].Width;
+            lv.Columns[^1].Width = Math.Max(160, lv.ClientSize.Width - used - 2);
+        }
+        lv.Resize += (_, _) => Fit();
+        lv.HandleCreated += (_, _) => Fit();
+    }
+
     public static void DarkList(ListView lv)
     {
         void Apply()
