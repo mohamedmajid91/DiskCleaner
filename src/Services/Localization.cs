@@ -40,6 +40,16 @@ public static class Loc
         ["before"]       = ("Before", "قبل"),
         ["after"]        = ("After", "بعد"),
         ["freed"]        = ("Freed", "تم تحرير"),
+        ["selClean"]     = ("Selected to clean", "المحدد للتنظيف"),
+        ["ofFound"]      = ("of {0} found", "من أصل {0}"),
+        ["checking"]     = ("Checking...", "قيد الفحص"),
+        ["cleaningRow"]  = ("Cleaning...", "قيد التنظيف"),
+        ["filesCount"]   = ("{0} files", "الملفات: {0}"),
+        ["filesOld"]     = ("{0} files older than a day", "الملفات الأقدم من يوم: {0}"),
+        ["appOpen"]      = ("Close {0} to clean all", "أغلق {0} لتنظيفه بالكامل"),
+        ["notFound"]     = ("Not on this PC", "غير موجود على هذا الجهاز"),
+        ["appsOpenWarn"] = ("Open now: {0}. Files they are using will be skipped.", "برامج مفتوحة الآن: {0}. الملفات التي تستخدمها لن تحذف."),
+        ["leftInUse"]    = ("{0} was left because open apps are using it. Close them and clean again to remove it.", "بقي {0} لأن برامج مفتوحة تستخدمه. أغلقها ثم نظف مرة أخرى لحذفه."),
         ["ramTitle"]     = ("Memory (RAM)", "الذاكرة (RAM)"),
         ["used"]         = ("used", "مستخدمة"),
         ["checkUpdate"]  = ("Check for updates", "التحقق من التحديثات"),
@@ -308,6 +318,14 @@ public static class Loc
     };
 
     /// <summary>يرجّع النص حسب اللغة الحالية.</summary>
+    /// <summary>مفتاح النص إذا كان نص ثابت بأي لغة (حتى نعيد كتابته باللغة الجديدة)، وإلا null.</summary>
+    public static string? KeyOf(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return null;
+        foreach (var (k, v) in S) if (v.en == text || v.ar == text) return k;
+        return null;
+    }
+
     public static string T(string key)
     {
         if (S.TryGetValue(key, out var v))

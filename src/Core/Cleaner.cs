@@ -31,25 +31,27 @@ public static partial class Cleaner
 
         return new()
         {
-            new() { Key="temp", NameEn="Temporary files", NameAr="ملفات مؤقتة (Temp)",
-                Paths=[temp, Path.Combine(lu,"Temp"), Path.Combine(win,"Temp"), Path.Combine(win,"Prefetch")] },
+            // Prefetch مو ملفات مؤقتة: ويندوز يستخدمه حتى يفتح البرامج أسرع، وحذفه يبطّئها لحد ما ينبني من جديد.
+            // ملفات آخر 24 ساعة تبقى: ممكن برنامج تثبيت شغّال هسه يحتاجها.
+            new() { Key="temp", NameEn="Temporary files", NameAr="ملفات مؤقتة (Temp)", MinAgeHours=24,
+                Paths=[temp, Path.Combine(lu,"Temp"), Path.Combine(win,"Temp")] },
             new() { Key="winupdate", NameEn="Windows Update cache", NameAr="كاش تحديثات ويندوز",
                 Paths=[Path.Combine(win,"SoftwareDistribution","Download")], Services=["wuauserv","bits"] },
             // كل البروفايلات (Default و Profile 1، 2...) مو بس الافتراضي
-            new() { Key="chrome", NameEn="Chrome cache", NameAr="كاش متصفح Chrome",
+            new() { Key="chrome", NameEn="Chrome cache", NameAr="كاش متصفح Chrome", AppName="Chrome", Processes=["chrome"],
                 Dynamic=() => ChromiumCaches(Path.Combine(lu,@"Google\Chrome\User Data")) },
-            new() { Key="edge", NameEn="Edge cache", NameAr="كاش متصفح Edge",
+            new() { Key="edge", NameEn="Edge cache", NameAr="كاش متصفح Edge", AppName="Edge", Processes=["msedge"],
                 Dynamic=() => ChromiumCaches(Path.Combine(lu,@"Microsoft\Edge\User Data")) },
-            new() { Key="brave", NameEn="Brave cache", NameAr="كاش متصفح Brave",
+            new() { Key="brave", NameEn="Brave cache", NameAr="كاش متصفح Brave", AppName="Brave", Processes=["brave"],
                 Dynamic=() => ChromiumCaches(Path.Combine(lu,@"BraveSoftware\Brave-Browser\User Data")) },
-            new() { Key="firefox", NameEn="Firefox cache", NameAr="كاش متصفح Firefox",
+            new() { Key="firefox", NameEn="Firefox cache", NameAr="كاش متصفح Firefox", AppName="Firefox", Processes=["firefox"],
                 Dynamic=() => {
                     var p = Path.Combine(lu, @"Mozilla\Firefox\Profiles");
                     return Directory.Exists(p) ? Directory.GetDirectories(p).Select(d => Path.Combine(d,"cache2")) : Enumerable.Empty<string>();
                 } },
-            new() { Key="teams", NameEn="Microsoft Teams cache", NameAr="كاش Microsoft Teams",
+            new() { Key="teams", NameEn="Microsoft Teams cache", NameAr="كاش Microsoft Teams", AppName="Teams", Processes=["Teams"],
                 Paths=[Path.Combine(ro,@"Microsoft\Teams\Cache"), Path.Combine(ro,@"Microsoft\Teams\Code Cache"), Path.Combine(ro,@"Microsoft\Teams\GPUCache")] },
-            new() { Key="discord", NameEn="Discord cache", NameAr="كاش Discord",
+            new() { Key="discord", NameEn="Discord cache", NameAr="كاش Discord", AppName="Discord", Processes=["Discord"],
                 Paths=[Path.Combine(ro,@"discord\Cache"), Path.Combine(ro,@"discord\Code Cache"), Path.Combine(ro,@"discord\GPUCache")] },
             new() { Key="nvidia", NameEn="NVIDIA shader cache", NameAr="كاش كرت NVIDIA",
                 Paths=[Path.Combine(lu,@"NVIDIA\DXCache"), Path.Combine(lu,@"NVIDIA\GLCache"), Path.Combine(ll,@"NVIDIA\PerDriverVersion\DXCache")] },
@@ -74,6 +76,9 @@ public static partial class Cleaner
     private static IEnumerable<string> ChromiumCaches(string userData)
     {
         if (!Directory.Exists(userData)) yield break;
+        // كاش الرسوم المشترك لكل البروفايلات (يرجع ينبني تلقائياً)
+        foreach (var shared in new[] { "ShaderCache", "GrShaderCache", "GraphiteDawnCache" })
+            yield return Path.Combine(userData, shared);
         string[] profiles;
         try { profiles = Directory.GetDirectories(userData); } catch { yield break; }
         foreach (var p in profiles)
@@ -84,6 +89,8 @@ public static partial class Cleaner
             yield return Path.Combine(p, "Cache");
             yield return Path.Combine(p, "Code Cache");
             yield return Path.Combine(p, "GPUCache");
+            yield return Path.Combine(p, "DawnGraphiteCache");
+            yield return Path.Combine(p, "DawnWebGPUCache");
         }
     }
 
@@ -93,45 +100,93 @@ public static partial class Cleaner
             @"ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache");
 
     // ---- حساب الحجم ----
-    public static long GetSize(CleanCategory c)
+    /// <summary>نتيجة الفحص: الحجم وعدد الملفات، وهل مجلدات الفئة موجودة أصلاً على الجهاز.</summary>
+    public readonly record struct SizeInfo(long Bytes, long Files, bool Found);
+
+    // بدون تتبّع الوصلات (junctions) حتى ما ينحسب مجلد مرتين أو نطلع برّا مجلد الكاش،
+    // والمجلدات الممنوعة تنتخطّى بدل ما توقف الفحص كله. الحجم والوقت يجون من نفس قراءة المجلد (أسرع بكثير).
+    private static readonly EnumerationOptions Deep = new()
+    { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+    private static readonly EnumerationOptions Flat = new()
+    { RecurseSubdirectories = false, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+
+    /// <summary>الملفات الأحدث من هذا الوقت ما تنحسب وما تنحذف (فئات بيها MinAgeHours).</summary>
+    private static DateTime Cutoff(CleanCategory c) =>
+        c.MinAgeHours > 0 ? DateTime.UtcNow.AddHours(-c.MinAgeHours) : DateTime.MaxValue;
+
+    /// <summary>
+    /// عمر الملف من الأحدث بين وقت إنشائه ووقت تعديله: ملف مفكوك من أرشيف يحتفظ بوقت تعديل قديم،
+    /// بس وقت إنشائه هو لحظة فكّه، فما ينحذف وهو بنص تثبيت.
+    /// </summary>
+    private static bool OldEnough(FileInfo f, DateTime cutoff) =>
+        cutoff == DateTime.MaxValue || (f.CreationTimeUtc > f.LastWriteTimeUtc ? f.CreationTimeUtc : f.LastWriteTimeUtc) < cutoff;
+
+    /// <summary>يحسب الحجم بنفس القواعد اللي يحذف بيها التنظيف، فالرقم المعروض هو اللي راح ينحذف فعلاً.</summary>
+    public static SizeInfo Measure(CleanCategory c)
     {
         if (c.Special == SpecialKind.RecycleBin)
         {
             var info = new SHQUERYRBINFO { cbSize = Marshal.SizeOf<SHQUERYRBINFO>() };
-            return SHQueryRecycleBinW(null, ref info) == 0 ? info.i64Size : 0;
+            return SHQueryRecycleBinW(null, ref info) == 0 ? new(info.i64Size, info.i64NumItems, true) : new(0, 0, true);
         }
-        if (c.Special == SpecialKind.DeliveryOptimization) return DirSize(DeliveryOptCache);
-        long total = 0;
-        foreach (var p in c.ResolvePaths()) total += DirSize(p);
-        foreach (var pat in c.Files) total += WildcardSize(pat);
-        return total;
+        if (c.Special == SpecialKind.DeliveryOptimization) return Scan(DeliveryOptCache, DateTime.MaxValue) with { Found = true };
+
+        var cutoff = Cutoff(c);
+        long bytes = 0, files = 0; bool found = false;
+        foreach (var p in c.ResolvePaths())
+        {
+            var s = Scan(p, cutoff);
+            bytes += s.Bytes; files += s.Files; found |= s.Found;
+        }
+        foreach (var pat in c.Files)
+        {
+            var s = ScanPattern(pat);
+            bytes += s.Bytes; files += s.Files; found |= s.Found;
+        }
+        return new(bytes, files, found);
     }
 
-    private static long DirSize(string path)
+    private static SizeInfo Scan(string path, DateTime cutoff)
     {
-        if (!Directory.Exists(path)) return 0;
-        long size = 0;
+        if (!Directory.Exists(path)) return default;
+        long bytes = 0, files = 0;
         try
         {
-            foreach (var f in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
-            { try { size += new FileInfo(f).Length; } catch { } }
+            foreach (var f in new DirectoryInfo(path).EnumerateFiles("*", Deep))
+                if (OldEnough(f, cutoff)) { bytes += f.Length; files++; }
+        }
+        catch { }   // مجلد انحذف أثناء الفحص: نرجّع اللي انحسب
+        return new(bytes, files, true);
+    }
+
+    private static SizeInfo ScanPattern(string pattern)
+    {
+        var dir = Path.GetDirectoryName(pattern); var pat = Path.GetFileName(pattern);
+        if (dir == null || !Directory.Exists(dir)) return default;
+        long bytes = 0, files = 0;
+        try
+        {
+            foreach (var f in new DirectoryInfo(dir).EnumerateFiles(pat, Flat)) { bytes += f.Length; files++; }
         }
         catch { }
-        return size;
+        return new(bytes, files, true);
     }
 
-    private static long WildcardSize(string pattern)
+    // ---- البرامج المفتوحة ----
+    /// <summary>أسماء العمليات الشغّالة الآن (مرة وحدة لكل الفئات).</summary>
+    public static HashSet<string> RunningProcessNames()
     {
-        try
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in System.Diagnostics.Process.GetProcesses())
         {
-            var dir = Path.GetDirectoryName(pattern); var pat = Path.GetFileName(pattern);
-            if (dir == null || !Directory.Exists(dir)) return 0;
-            long s = 0;
-            foreach (var f in Directory.EnumerateFiles(dir, pat)) { try { s += new FileInfo(f).Length; } catch { } }
-            return s;
+            try { names.Add(p.ProcessName); } catch { }
+            p.Dispose();
         }
-        catch { return 0; }
+        return names;
     }
+
+    /// <summary>هل البرنامج صاحب هذا الكاش مفتوح؟ ملفاته المستخدمة ما تنحذف لحد ما يتسكّر.</summary>
+    public static bool IsAppOpen(CleanCategory c, HashSet<string> running) => c.Processes.Any(running.Contains);
 
     // ---- الحذف ----
     public static void Clean(CleanCategory c)
@@ -141,32 +196,50 @@ public static partial class Cleaner
         {
             if (c.Special == SpecialKind.RecycleBin) { SHEmptyRecycleBinW(IntPtr.Zero, null, 0x7); return; }
             if (c.Special == SpecialKind.DeliveryOptimization) { ClearDeliveryOptimization(); return; }
-            foreach (var p in c.ResolvePaths()) DeleteContents(p);
+            var cutoff = Cutoff(c);
+            foreach (var p in c.ResolvePaths()) DeleteContents(p, cutoff);
             foreach (var pat in c.Files) DeleteWildcard(pat);
         }
         finally { foreach (var svc in c.Services) SetService(svc, start: true); }
     }
 
-    private static void DeleteContents(string path)
+    /// <summary>
+    /// يحذف كل ملف يگدر عليه داخل المجلد، ويكمل إذا لگى ملف مقفول (الحذف القديم كان يوقف عند أول ملف مقفول
+    /// بكل المجلد الفرعي). بعدها يشيل المجلدات اللي فرغت، الأعمق أول. المجلد نفسه يبقى.
+    /// </summary>
+    private static void DeleteContents(string root, DateTime cutoff)
     {
-        if (!Directory.Exists(path)) return;
-        foreach (var f in SafeEnum(() => Directory.EnumerateFiles(path))) TryDelete(f);
-        foreach (var d in SafeEnum(() => Directory.EnumerateDirectories(path)))
-        { try { Directory.Delete(d, true); } catch { } }
+        if (!Directory.Exists(root)) return;
+        var di = new DirectoryInfo(root);
+        foreach (var f in SafeList(() => di.EnumerateFiles("*", Deep)))
+            if (OldEnough(f, cutoff)) TryDelete(f);
+        foreach (var d in SafeList(() => di.EnumerateDirectories("*", Deep)).OrderByDescending(d => d.FullName.Length))
+        {
+            // مجلد جديد ممكن برنامج شغّال راح يكتب بيه هسه، فبالفئات اللي إلها عمر أدنى نخلّيه
+            if (cutoff != DateTime.MaxValue && d.CreationTimeUtc >= cutoff) continue;
+            try { d.Delete(false); } catch { }   // ينحذف بس إذا صار فارغ
+        }
     }
 
     private static void DeleteWildcard(string pattern)
     {
         var dir = Path.GetDirectoryName(pattern); var pat = Path.GetFileName(pattern);
         if (dir == null || !Directory.Exists(dir)) return;
-        foreach (var f in SafeEnum(() => Directory.EnumerateFiles(dir, pat))) TryDelete(f);
+        foreach (var f in SafeList(() => new DirectoryInfo(dir).EnumerateFiles(pat, Flat))) TryDelete(f);
     }
 
-    private static IEnumerable<string> SafeEnum(Func<IEnumerable<string>> f)
-    { try { return f().ToList(); } catch { return Enumerable.Empty<string>(); } }
+    private static List<T> SafeList<T>(Func<IEnumerable<T>> f)
+    { try { return f().ToList(); } catch { return new(); } }
 
-    private static void TryDelete(string file)
-    { try { File.SetAttributes(file, FileAttributes.Normal); File.Delete(file); } catch { } }
+    private static void TryDelete(FileInfo f)
+    {
+        try
+        {
+            if ((f.Attributes & FileAttributes.ReadOnly) != 0) f.Attributes = FileAttributes.Normal;
+            f.Delete();
+        }
+        catch { }
+    }
 
     /// <summary>
     /// الطريقة الرسمية لتفريغ الكاش (الخدمة DoSvc محمية وما تنوقف يدوياً).

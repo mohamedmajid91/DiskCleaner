@@ -20,10 +20,15 @@ public static class Cli
                 .Where(c => c.Special != SpecialKind.RecycleBin && !settings.Unchecked.Contains(c.Key))
                 .ToList();
 
-            double before = SystemInfo.GetFreeGB();
-            foreach (var c in cats) Cleaner.Clean(c);
-            double after = SystemInfo.GetFreeGB();
-            double freed = Math.Round(after - before, 2);
+            // المحرَّر ينحسب من الفئات نفسها (قبل وبعد)، مو من فرق المساحة الفارغة اللي يتأثر بأي برنامج ثاني يكتب على القرص
+            long freedBytes = 0;
+            foreach (var c in cats)
+            {
+                long before = Cleaner.Measure(c).Bytes;
+                Cleaner.Clean(c);
+                freedBytes += Math.Max(0, before - Cleaner.Measure(c).Bytes);
+            }
+            double freed = Math.Round(freedBytes / 1073741824.0, 2);
 
             History.Add(freed, cats.Select(c => c.Key));
             Logger.Log($"CLI clean done. Freed {freed} GB");

@@ -20,6 +20,11 @@ public partial class MainForm : Form
     // وقراءة Checked وقتها ترمي استثناء (index -1)، فما نحفظ الإعدادات بهالفترة
     private bool _loadingSettings = true;
     private readonly Dictionary<string, long> _sizes = new();
+    private readonly Dictionary<string, long> _files = new();
+    private readonly Dictionary<string, bool> _found = new();
+    private readonly Dictionary<string, ListViewItem.ListViewSubItem> _noteLabels = new();
+    private HashSet<string> _running = new(StringComparer.OrdinalIgnoreCase);   // العمليات الشغّالة بآخر فحص
+    private DateTime _analyzedAt = DateTime.MinValue;
 
     // الهيكل الجديد
     private Panel _titleBar = null!, _sidebar = null!, _content = null!;
@@ -92,7 +97,8 @@ public partial class MainForm : Form
         BuildUi();
         ApplySettings();
         ApplyLanguage();
-        Shown += async (_, _) => { ApplyLanguage(); _loadingSettings = false; ShowSection(0); await CheckUpdate(announce: false); };
+        // الأحجام تنحسب وحدها أول ما تفتح النافذة، فالرئيسية والتنظيف يبينون الأرقام بدون ما يضغط (تحليل)
+        Shown += async (_, _) => { ApplyLanguage(); _loadingSettings = false; ShowSection(0); await RunAnalyze(); await CheckUpdate(announce: false); };
 
         // إذا المستخدم فتح البرنامج مرة ثانية، النسخة الثانية تطلب من هذي تظهر (Program.cs)
         try
@@ -243,7 +249,7 @@ public partial class MainForm : Form
         int idx = _sections.Count;
         var b = new NavButton { Size = new(180, 33), BackColor = Theme.Sidebar, ForeColor = Theme.TextCol, Glyph = glyph };
         int captured = idx;
-        b.Click += (_, _) => ShowSection(captured);
+        b.Click += async (_, _) => { ShowSection(captured); await RefreshSizesIfStale(captured); };
         _sidebar.Controls.Add(b);
         _sections.Add((b, panel, key));
     }
@@ -643,16 +649,19 @@ public partial class MainForm : Form
         _catList = MakeList(4, 72, 724, 216);
         _catList.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         _catList.CheckBoxes = true; _catList.HeaderStyle = ColumnHeaderStyle.None;
-        var colName = _catList.Columns.Add("", 520);
-        var colSize = _catList.Columns.Add("", 170, HorizontalAlignment.Right);
-        _catList.Resize += (_, _) => colName.Width = Math.Max(120, _catList.ClientSize.Width - colSize.Width - 4);
+        // الاسم، ملاحظة (عدد الملفات أو البرنامج مفتوح)، والحجم
+        var colName = _catList.Columns.Add("", 300);
+        var colNote = _catList.Columns.Add("", 240);
+        var colSize = _catList.Columns.Add("", 110, HorizontalAlignment.Right);
+        _catList.Resize += (_, _) => colName.Width = Math.Max(160, _catList.ClientSize.Width - colNote.Width - colSize.Width - 4);
         tp.Controls.Add(_catList);
         foreach (var c in _cats)
         {
             var it = new ListViewItem(c.Name(Loc.Lang)) { Checked = true, UseItemStyleForSubItems = false, Tag = c.Key };
+            var note = it.SubItems.Add(""); note.ForeColor = Theme.Muted;
             var size = it.SubItems.Add("--"); size.ForeColor = Theme.Muted;
             _catList.Items.Add(it);
-            _checks[c.Key] = it; _sizeLabels[c.Key] = size;
+            _checks[c.Key] = it; _sizeLabels[c.Key] = size; _noteLabels[c.Key] = note;
         }
         // القائمة تنبني أول مرة يفتح القسم (وتنعاد عند تغيير اللغة) وترسل ItemChecked لكل عنصر وقتها،
         // وقراءة باقي العناصر بهاللحظة ترمي استثناء. فنقرا العنصر نفسه بس، ونحفظ إذا تغيّر فعلاً.
@@ -664,6 +673,7 @@ public partial class MainForm : Form
             bool chk; try { chk = e.Item.Checked; } catch { return; }
             bool changed = chk ? _catUnchecked.Remove(key) : _catUnchecked.Add(key);
             if (changed && !_loadingSettings) SaveSettings();
+            if (changed) UpdateTotal();
         };
 
         _total = new Label { Font = Theme.Bold, ForeColor = Theme.Accent, Location = new(4, 296), Size = new(724, 22),
@@ -672,6 +682,17 @@ public partial class MainForm : Form
 
         _chart = new Panel { Location = new(4, 322), Size = new(724, 20), Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
         _chart.Paint += Chart_Paint; _chart.Resize += (_, _) => _chart.Invalidate();
+        // المرور على قطعة من الشريط يبين اسم الفئة وحجمها
+        var chartTip = new ToolTip(); string? tipFor = null;
+        _chart.MouseMove += (_, e) =>
+        {
+            var c = ChartSegmentAt(e.X);
+            string? t = c == null ? null : $"{c.Name(Loc.Lang)}: {Theme.FormatSize(_sizes.GetValueOrDefault(c.Key))}";
+            if (t == tipFor) return;
+            tipFor = t;
+            if (t == null) chartTip.Hide(_chart); else chartTip.Show(t, _chart, e.X + 12, -26);
+        };
+        _chart.MouseLeave += (_, _) => { tipFor = null; chartTip.Hide(_chart); };
         tp.Controls.Add(_chart);
 
         _progress = new DarkProgress { Location = new(4, 348), Size = new(724, 14), Visible = false,
@@ -765,19 +786,53 @@ public partial class MainForm : Form
         g.ResetClip();
     }
 
+    /// <summary>الفئة اللي قطعتها بالشريط تحت هذا الموضع (نفس حساب الرسم).</summary>
+    private CleanCategory? ChartSegmentAt(int px)
+    {
+        float width = _chart.ClientSize.Width - 1;
+        if (_lastTotal <= 0 || width <= 0) return null;
+        double pos = Loc.IsRtl ? width - px : px, x = 0;
+        foreach (var c in _cats)
+        {
+            long sz = _sizes.GetValueOrDefault(c.Key);
+            if (sz <= 0) continue;
+            x += width * (double)sz / _lastTotal;
+            if (pos < x) return c;
+        }
+        return null;
+    }
+
+    /// <summary>شريط واحد مقسّم حسب حجم كل فئة: المحدد بلونه وغير المحدد باهت. بالعربي يبدأ من اليمين.</summary>
     private void Chart_Paint(object? sender, PaintEventArgs e)
     {
         int w = _chart.ClientSize.Width, h = _chart.ClientSize.Height; if (w <= 0 || h <= 0) return;
         var g = e.Graphics;
-        using (var bg = new SolidBrush(Theme.Gray)) g.FillRectangle(bg, 0, 0, w, h);
-        if (!_analyzed || _lastTotal <= 0) return;
+        bool rtl = Loc.IsRtl;
+        g.Clear(_chart.Parent?.BackColor ?? Theme.Dark);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var r = new RectangleF(0, 3, w - 1, h - 6);
+        using var track = Fluent.Round(r, 4);
+        using (var bg = new SolidBrush(Theme.Track)) g.FillPath(bg, track);
+        if (_lastTotal <= 0) return;
+        g.SetClip(track);
+        g.SmoothingMode = SmoothingMode.None;
         double x = 0; int idx = 0;
         foreach (var c in _cats)
         {
-            long sz = _sizes.TryGetValue(c.Key, out var v) ? v : 0;
-            if (sz > 0) { double seg = (double)w * sz / _lastTotal; using var b = new SolidBrush(Theme.Palette[idx % Theme.Palette.Length]); g.FillRectangle(b, (int)x, 0, Math.Max(1, (int)seg), h); x += seg; }
+            long sz = _sizes.GetValueOrDefault(c.Key);
+            if (sz > 0)
+            {
+                double seg = r.Width * (double)sz / _lastTotal;
+                Color col = Theme.Palette[idx % Theme.Palette.Length];
+                if (_catUnchecked.Contains(c.Key)) col = Theme.Blend(col, Theme.Track, 0.25);
+                float sx = (float)(rtl ? r.Right - x - seg : r.Left + x);
+                using var b = new SolidBrush(col);
+                g.FillRectangle(b, sx, r.Top, (float)Math.Max(1, seg), r.Height);
+                x += seg;
+            }
             idx++;
         }
+        g.ResetClip();
     }
 
     // ===================== اللغة =====================
@@ -819,8 +874,9 @@ public partial class MainForm : Form
         // تبويب التنظيف
         _btnAnalyze.Text = Loc.T("analyze"); _btnClean.Text = Loc.T("cleanSel"); _btnRam.Text = Loc.T("freeRam");
         _chkAuto.Text = Loc.T("autoRam"); _chkRestore.Text = Loc.T("restore");
-        foreach (var c in _cats) _checks[c.Key].Text = c.Name(Loc.Lang);
-        _total.Text = _analyzed ? $"{Loc.T("totalClean")}: {Theme.FormatSize(_lastTotal)}" : Loc.T("pressAnalyze");
+        foreach (var c in _cats) { _checks[c.Key].Text = c.Name(Loc.Lang); RefreshRow(c); }
+        UpdateTotal();
+        if (Loc.KeyOf(_status.Text) is string statusKey) _status.Text = Loc.T(statusKey);   // سطر الحالة كان يبقى باللغة القديمة
 
         ApplyTabsLanguage(); ApplyUninstallLanguage(); ApplyUsersLanguage(); ApplySystemLanguage(); ApplyForceLanguage();
         UpdateHeader();
@@ -842,48 +898,121 @@ public partial class MainForm : Form
 
     // ===================== إجراءات التنظيف =====================
     // الشغل الثقيل كله بالخلفية (Task.Run): الواجهة تبقى تستجيب بدل ما "تعلگ" لحد ما يخلص.
-    private void SetCleanBusy(bool busy)
+    private void SetCleanBusy(bool busy, bool wait = true)
     {
         _btnAnalyze.Enabled = _btnClean.Enabled = _btnRam.Enabled = !busy;
         _cleanBusy = busy;
-        UseWaitCursor = busy;
+        UseWaitCursor = busy && wait;
         UpdateJunkCard();
     }
 
     private async Task RunAnalyze()
     {
-        SetCleanBusy(true);
+        if (_cleanBusy) return;
+        SetCleanBusy(true, wait: false);   // الفحص يبين بالشريط وبالقائمة، فما نحتاج مؤشر الانتظار
         try
         {
+            _scanning = true; _scanCount = _cats.Count; _scanIndex = 0;
+            _sizes.Clear(); _files.Clear(); _found.Clear();
             _progress.Maximum = _cats.Count; _progress.Value = 0; _progress.Visible = true;
-            long total = 0; int i = 0;
-            _scanning = true; _scanCount = _cats.Count; _sizes.Clear();
+            _status.Text = $"{Loc.T("analyzing")}...";
+            _running = await Task.Run(Cleaner.RunningProcessNames);
             foreach (var c in _cats)
             {
-                i++; _status.Text = $"{Loc.T("analyzing")}: {c.Name(Loc.Lang)}...";
-                _scanIndex = i; UpdateJunkCard();
-                long s = await Task.Run(() => Cleaner.GetSize(c));
-                _sizes[c.Key] = s; _sizeLabels[c.Key].Text = Theme.FormatSize(s);
-                total += s; _progress.Value = i;
+                _sizeLabels[c.Key].Text = Loc.T("checking"); _sizeLabels[c.Key].ForeColor = Theme.Muted;
+                _noteLabels[c.Key].Text = "";
             }
-            _analyzed = true; _lastTotal = total;
-            int idx = 0; foreach (var c in _cats) { _sizeLabels[c.Key].ForeColor = _sizes[c.Key] > 0 ? Theme.Palette[idx % Theme.Palette.Length] : Theme.Muted; idx++; }
-            _total.Text = $"{Loc.T("totalClean")}: {Theme.FormatSize(total)}";
-            _status.Text = Loc.T("doneAnalyze"); UpdateHeader(); _chart.Invalidate();
-            Logger.Log($"Analyzed. Total: {Theme.FormatSize(total)}");
+            _catList.Invalidate(); UpdateTotal();
+
+            // كل الفئات سوية (أربعة بالمرة حتى ما يتعب القرص الميكانيكي)، وكل صف يتحدّث أول ما يخلص
+            using var gate = new SemaphoreSlim(4);
+            var pending = _cats.Select(c => MeasureAsync(c, gate)).ToList();
+            while (pending.Count > 0)
+            {
+                var done = await Task.WhenAny(pending);
+                pending.Remove(done);
+                var (c, info) = await done;
+                SetMeasured(c, info);
+                _scanIndex++; _progress.Value = _scanIndex;
+                _status.Text = $"{Loc.T("analyzing")}: {_scanIndex}/{_scanCount}";
+                UpdateTotal();
+            }
+            _analyzed = true; _analyzedAt = DateTime.Now;
+            _scanning = false; UpdateTotal();
+            _status.Text = Loc.T("doneAnalyze"); UpdateHeader();
+            Logger.Log($"Analyzed. Total: {Theme.FormatSize(_lastTotal)}");
         }
         finally { _scanning = false; _progress.Value = 0; _progress.Visible = false; SetCleanBusy(false); }
     }
 
+    private static async Task<(CleanCategory c, Cleaner.SizeInfo info)> MeasureAsync(CleanCategory c, SemaphoreSlim gate)
+    {
+        await gate.WaitAsync();
+        try { return (c, await Task.Run(() => Cleaner.Measure(c))); }
+        finally { gate.Release(); }
+    }
+
+    private void SetMeasured(CleanCategory c, Cleaner.SizeInfo info)
+    {
+        _sizes[c.Key] = info.Bytes; _files[c.Key] = info.Files; _found[c.Key] = info.Found;
+        RefreshRow(c);
+    }
+
+    /// <summary>صف الفئة: الحجم بلونها، وملاحظة صغيرة (عدد الملفات، أو إن البرنامج مفتوح، أو إنه مو موجود).</summary>
+    private void RefreshRow(CleanCategory c)
+    {
+        if (!_sizeLabels.TryGetValue(c.Key, out var size) || !_sizes.TryGetValue(c.Key, out long bytes)) return;
+        bool found = _found.GetValueOrDefault(c.Key, true);
+        size.Text = Theme.FormatSize(bytes);
+        size.ForeColor = bytes > 0 ? Theme.TextCol : Theme.Muted;   // الألوان بالشريط بس: الأحمر بالقائمة يبين كأنه خطأ
+        _checks[c.Key].ForeColor = found ? Theme.TextCol : Theme.Muted;   // برنامج مو مثبّت: اسمه باهت
+        var note = _noteLabels[c.Key];
+        long files = _files.GetValueOrDefault(c.Key);
+        note.ForeColor = Theme.Muted;
+        if (bytes > 0 && Cleaner.IsAppOpen(c, _running))
+        { note.Text = string.Format(Loc.T("appOpen"), c.AppName); note.ForeColor = Theme.Caution; }
+        else if (!found) note.Text = Loc.T("notFound");
+        else if (files > 0)
+            note.Text = string.Format(Loc.T(c.MinAgeHours > 0 ? "filesOld" : "filesCount"), files.ToString("N0", System.Globalization.CultureInfo.InvariantCulture));
+        else note.Text = "";
+    }
+
+    /// <summary>المجموع يتبع الاختيار: المحدد للتنظيف من أصل كل اللي انلگى. الرئيسية والشريط الملوّن يتحدّثون وياه.</summary>
+    private void UpdateTotal()
+    {
+        if (_total == null) return;
+        long all = _sizes.Values.Sum();
+        long sel = _cats.Where(c => !_catUnchecked.Contains(c.Key)).Sum(c => _sizes.GetValueOrDefault(c.Key));
+        _lastTotal = all;
+        if (!_analyzed && !_scanning) _total.Text = Loc.T("pressAnalyze");
+        else _total.Text = $"{Loc.T("selClean")}: {Theme.FormatSize(sel)}" + (sel != all ? $"  {string.Format(Loc.T("ofFound"), Theme.FormatSize(all))}" : "");
+        _chart?.Invalidate();
+        UpdateJunkCard();
+    }
+
+    /// <summary>إذا رجع المستخدم للرئيسية أو التنظيف وصار على آخر فحص أكثر من 5 دقائق، الأحجام تتحدّث وحدها.</summary>
+    private async Task RefreshSizesIfStale(int index)
+    {
+        var panel = _sections[index].panel;
+        if (panel != _tpClean && panel != _tpDashboard) return;
+        if (_cleanBusy || (DateTime.Now - _analyzedAt).TotalMinutes < 5) return;
+        await RunAnalyze();
+    }
+
     private async Task RunClean()
     {
+        if (_cleanBusy) return;
         var sel = _cats.Where(c => !_catUnchecked.Contains(c.Key)).ToList();
         if (sel.Count == 0) { FluentDialog.Show(Loc.T("noSelect"), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        // البرامج المفتوحة الآن: الملفات اللي تستخدمها راح تبقى، فننبّه قبل التنظيف بدل ما يتفاجأ بالنتيجة
+        _running = await Task.Run(Cleaner.RunningProcessNames);
+        var open = sel.Where(c => Cleaner.IsAppOpen(c, _running) && _sizes.GetValueOrDefault(c.Key) > 0).Select(c => c.AppName).Distinct().ToList();
         // قائمة مرتبة بدل نص طويل: كل فئة مع حجمها (إذا انحلّلت)، والمجموع، وتنبيه الحذف النهائي
         var items = sel.Select(c => new FluentDialog.Item(c.Name(Loc.Lang),
             _analyzed && _sizes.TryGetValue(c.Key, out var v) ? Theme.FormatSize(v) : null)).ToList();
         string? sum = _analyzed ? $"{Loc.T("totalClean")}: {Theme.FormatSize(sel.Sum(c => _sizes.GetValueOrDefault(c.Key)))}" : null;
         string warn = sel.Any(c => c.Key == "recyclebin") ? Loc.T("cleanPermanentBin") : Loc.T("cleanPermanent");
+        if (open.Count > 0) warn += "\n" + string.Format(Loc.T("appsOpenWarn"), string.Join(", ", open));
         if (!FluentDialog.Confirm(Loc.T("confirmTitle"), Loc.T("cleanIntro"), items, sum, warn, Loc.T("cleanNow"))) return;
 
         SetCleanBusy(true);
@@ -899,19 +1028,30 @@ public partial class MainForm : Form
                 if (rp == RestorePointResult.SkippedRecent) _status.Text = Loc.T("restoreRecent");
             }
 
-            double before = SystemInfo.GetFreeGB();
             _progress.Maximum = sel.Count; _progress.Value = 0; _progress.Visible = true; int i = 0;
+            long freedAll = 0, leftAll = 0;
+            var report = new List<FluentDialog.Item>();
             foreach (var c in sel)
             {
                 i++; _status.Text = $"{Loc.T("cleaning")}: {c.Name(Loc.Lang)}...";
-                await Task.Run(() => Cleaner.Clean(c));
-                _sizeLabels[c.Key].Text = Theme.FormatSize(0); _sizes[c.Key] = 0; _progress.Value = i;
+                _sizeLabels[c.Key].Text = Loc.T("cleaningRow"); _sizeLabels[c.Key].ForeColor = Theme.Muted;
+                // المحرَّر ينحسب من الفئة نفسها قبل وبعد (مو من فرق مساحة القرص اللي يتأثر بأي برنامج ثاني)،
+                // واللي بقى (ملفات مستخدمة) يبين بالقائمة بدل ما نكتب صفر
+                var (before, after) = await Task.Run(() => { var b = Cleaner.Measure(c); Cleaner.Clean(c); return (b, Cleaner.Measure(c)); });
+                long freed = Math.Max(0, before.Bytes - after.Bytes);
+                freedAll += freed; leftAll += after.Bytes;
+                SetMeasured(c, after);
+                if (freed > 0) report.Add(new(c.Name(Loc.Lang), Theme.FormatSize(freed)));
+                _progress.Value = i;
             }
-            double after = SystemInfo.GetFreeGB(); double freed = Math.Round(after - before, 2);
-            UpdateHeader(); _chart.Invalidate(); _status.Text = Loc.T("doneClean");
-            History.Add(freed, sel.Select(c => c.Key)); _totalFreed = History.TotalFreedGb(); RefreshHistory();
-            Logger.Log($"Cleaned [{string.Join(", ", sel.Select(c => c.Key))}]. Freed {freed} GB");
-            FluentDialog.Show($"{Loc.T("cleanOk")}\n\n{Loc.T("before")}: {before} GB\n{Loc.T("after")}: {after} GB\n{Loc.T("freed")}: {freed} GB", Loc.T("resultTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            UpdateTotal(); UpdateHeader();
+            _status.Text = Loc.T("doneClean");
+            double freedGb = Math.Round(freedAll / 1073741824.0, 2);
+            History.Add(freedGb, sel.Select(c => c.Key)); _totalFreed = History.TotalFreedGb(); RefreshHistory();
+            Logger.Log($"Cleaned [{string.Join(", ", sel.Select(c => c.Key))}]. Freed {Theme.FormatSize(freedAll)}, left in use {Theme.FormatSize(leftAll)}");
+            string? left = leftAll > 0 ? string.Format(Loc.T("leftInUse"), Theme.FormatSize(leftAll)) : null;
+            FluentDialog.Report(Loc.T("resultTitle"), $"{Loc.T("cleanOk")}\n{Loc.T("diskFree")} {Theme.Gb(SystemInfo.GetFreeGB())}",
+                report, $"{Loc.T("freed")}: {Theme.FormatSize(freedAll)}", left);
         }
         finally { _progress.Value = 0; _progress.Visible = false; SetCleanBusy(false); }
     }

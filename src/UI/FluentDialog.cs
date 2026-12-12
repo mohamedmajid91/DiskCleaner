@@ -31,6 +31,13 @@ internal sealed partial class FluentDialog : Form
         return d.ShowDialog(OwnerWindow()) == DialogResult.Yes;
     }
 
+    /// <summary>نتيجة بقائمة عناصر وزر موافق واحد (مثل ما انحذف من كل فئة، والمجموع، وملاحظة إذا بقى شي).</summary>
+    public static void Report(string title, string text, IReadOnlyList<Item> items, string? summary, string? note)
+    {
+        using var d = new FluentDialog(title, text, items, summary, note, MessageBoxButtons.OK, MessageBoxIcon.Information, null);
+        d.ShowDialog(OwnerWindow());
+    }
+
     private static IWin32Window? OwnerWindow() =>
         Form.ActiveForm ?? Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.Visible && f is not FluentDialog);
 
