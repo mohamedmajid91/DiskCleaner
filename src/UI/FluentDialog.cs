@@ -233,7 +233,9 @@ internal sealed partial class FluentDialog : Form
                 const int pad = 14, check = 16, detailW = 110;
                 Fluent.Glyph(g, "\uE73E", 9f, new Rectangle(rtl ? w - pad - check : pad, y, check, _rowH), Theme.Accent);
                 int nameX = pad + check + 10, nameW = w - nameX - pad - (it.Detail != null ? detailW + 8 : 0);
-                TextRenderer.DrawText(g, it.Name, Theme.Main, new Rectangle(rtl ? w - nameX - nameW : nameX, y, nameW, _rowH), Theme.TextCol, Fluent.Start(flags));
+                // المسارات الطويلة تنقص من النص حتى يبقى اسم المجلد الأخير ظاهر
+                var nameFlags = it.Name.Contains('\\') ? (flags & ~TextFormatFlags.EndEllipsis) | TextFormatFlags.PathEllipsis : flags;
+                TextRenderer.DrawText(g, it.Name, Theme.Main, new Rectangle(rtl ? w - nameX - nameW : nameX, y, nameW, _rowH), Theme.TextCol, Fluent.Start(nameFlags));
                 if (it.Detail != null)
                     TextRenderer.DrawText(g, it.Detail, Theme.Small, new Rectangle(rtl ? pad : w - pad - detailW, y, detailW, _rowH), Theme.Muted, Fluent.End(flags));
             }
