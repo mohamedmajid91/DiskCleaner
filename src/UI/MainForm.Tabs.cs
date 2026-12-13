@@ -34,9 +34,10 @@ public partial class MainForm
     private TextBox _procSearch = null!;
     private CommandBar _procBar = null!;
     private SearchBox _procSearchBox = null!;
-    private List<ProcInfo> _procList = new();
+    private List<ProcGroup> _procList = new();
+    private readonly ProcessSampler _sampler = new();
     private ListView _lvProc = null!;
-    private ColumnHeader _pName = null!, _pPid = null!, _pCpu = null!, _pMem = null!;
+    private ColumnHeader _pName = null!, _pPub = null!, _pPid = null!, _pCpu = null!, _pMem = null!;
 
     // ---- الجدولة ----
     private Label _lblSchedStatus = null!, _lblSchedInfo = null!;
@@ -435,7 +436,7 @@ public partial class MainForm
 
         _lvProc = MakeList(4, 102, ListW, 500); StyleList(_lvProc);
         _lvProc.Anchor = AnchorStyles.Top | AnchorStyles.Left;
-        _pName = _lvProc.Columns.Add("Name", 280); _pPid = _lvProc.Columns.Add("PID", 80);
+        _pName = _lvProc.Columns.Add("Name", 240); _pPub = _lvProc.Columns.Add("Publisher", 170); _pPid = _lvProc.Columns.Add("Count", 84);
         _pCpu = _lvProc.Columns.Add("CPU", 90); _pMem = _lvProc.Columns.Add("Memory", 120);
         Theme.EnableSorting(_lvProc);
         // عمود الاسم ياخذ العرض الباقي بدل فراغ بآخر القائمة
@@ -490,11 +491,10 @@ public partial class MainForm
 
     private void SuspendProc(bool suspend)
     {
-        if (_lvProc.SelectedItems.Count == 0) return;
-        var it = _lvProc.SelectedItems[0];
-        if (!int.TryParse(it.SubItems[1].Text, out var pid)) return;
-        if (suspend && ProcessMonitor.IsProtected(pid, it.Text, forSuspend: true)) { ShowProcProtected(it.Text); return; }
-        ProcessMonitor.Suspend(pid, suspend);
+        if (_lvProc.SelectedItems.Count == 0 || _lvProc.SelectedItems[0].Tag is not ProcGroup g) return;
+        if (suspend && g.Items.Any(i => ProcessMonitor.IsProtected(i.Pid, i.Name, forSuspend: true))) { ShowProcProtected(g.Display); return; }
+        foreach (var i in g.Items) ProcessMonitor.Suspend(i.Pid, suspend);
+        RefreshProc();
     }
 
     private static void ShowProcProtected(string name) =>
@@ -503,7 +503,7 @@ public partial class MainForm
     private async void RefreshProc()
     {
         _btnRefProc.Enabled = false;
-        try { _procList = await Task.Run(() => ProcessMonitor.Top(80)); PopulateProc(_procSearch.Text); }
+        try { _procList = await Task.Run(() => ProcessSampler.Group(_sampler.Sample())); PopulateProc(_procSearch.Text); }
         catch (Exception ex) { Logger.Log($"Process list failed: {ex.Message}"); }
         finally { _btnRefProc.Enabled = true; }
     }
@@ -513,14 +513,25 @@ public partial class MainForm
         _lvProc.BeginUpdate();
         _lvProc.Items.Clear();
         string f = (filter ?? "").Trim();
-        foreach (var p in _procList)
+        // برنامج وحد بكل عملياته (مثل Chrome)، الأكثر استهلاكاً بالأول
+        foreach (var g in _procList.OrderByDescending(g => g.Cpu).ThenByDescending(g => g.Memory))
         {
-            if (f.Length > 0 && !p.Name.Contains(f, StringComparison.OrdinalIgnoreCase)) continue;
-            var it = new ListViewItem(p.Name);
-            it.SubItems.Add(p.Pid.ToString());
-            it.AddSorted($"{p.Cpu}%", p.Cpu);
-            it.AddSorted(Theme.FormatSize(p.Memory), p.Memory);
-            if (p.Cpu >= 25) it.ForeColor = Theme.Caution;
+            if (f.Length > 0 && !g.Display.Contains(f, StringComparison.OrdinalIgnoreCase)
+                             && !g.Name.Contains(f, StringComparison.OrdinalIgnoreCase)
+                             && !g.Facts.Publisher.Contains(f, StringComparison.OrdinalIgnoreCase)) continue;
+            string name = g.Display;
+            if (g.Hung) name += $" ({Loc.T("notResponding")})";
+            else if (g.Suspended) name += $" ({Loc.T("suspended")})";
+            var it = new ListViewItem(name) { Tag = g, ToolTipText = g.Facts.Path };
+            it.SubItems.Add(g.Facts.Publisher);
+            it.AddSorted(g.Items.Count.ToString(), g.Items.Count);
+            it.AddSorted($"{g.Cpu}%", g.Cpu);
+            it.AddSorted(Theme.FormatSize(g.Memory), g.Memory);
+            // مشبوه: يشتغل من Temp/التنزيلات، أو توقيعه تالف (الملف تعدّل بعد التوقيع)
+            // (البرنامج نفسه مستثنى: كثير ناس يشغّلونه من التنزيلات)
+            if (!g.IsSelf && (g.Facts.RunsFromTemp || g.Facts.Sign == SignState.Invalid)) it.ForeColor = Theme.Caution;
+            else if (g.Hung) it.ForeColor = Theme.Caution;
+            else if (g.Kind == ProcKind.Windows || g.Suspended) it.ForeColor = Theme.Muted;
             _lvProc.Items.Add(it);
         }
         _lvProc.EndUpdate();
@@ -528,15 +539,13 @@ public partial class MainForm
     }
 
     private void FitProcColumns() =>
-        _pName.Width = Math.Max(160, _lvProc.ClientSize.Width - _pPid.Width - _pCpu.Width - _pMem.Width - 4);
+        _pName.Width = Math.Max(160, _lvProc.ClientSize.Width - _pPub.Width - _pPid.Width - _pCpu.Width - _pMem.Width - 4);
 
     private void SetProcPriority(ProcessPriorityClass cls)
     {
-        if (_lvProc.SelectedItems.Count == 0) return;
-        var it = _lvProc.SelectedItems[0];
-        if (!int.TryParse(it.SubItems[1].Text, out var pid)) return;
-        if (ProcessMonitor.IsProtected(pid, it.Text)) { ShowProcProtected(it.Text); return; }
-        ProcessMonitor.SetPriority(pid, cls);
+        if (_lvProc.SelectedItems.Count == 0 || _lvProc.SelectedItems[0].Tag is not ProcGroup g) return;
+        if (g.IsProtected) { ShowProcProtected(g.Display); return; }
+        foreach (var i in g.Items) ProcessMonitor.SetPriority(i.Pid, cls);
     }
 
     private void KillProc()
@@ -544,14 +553,15 @@ public partial class MainForm
         if (_lvProc.SelectedItems.Count == 0) return;
         var targets = new List<(int pid, string name)>();
         var blocked = new List<string>();
-        foreach (ListViewItem it in _lvProc.SelectedItems)
+        var groups = _lvProc.SelectedItems.Cast<ListViewItem>().Select(i => i.Tag).OfType<ProcGroup>().ToList();
+        foreach (var g in groups)
         {
-            if (!int.TryParse(it.SubItems[1].Text, out var pid)) continue;
-            if (ProcessMonitor.IsProtected(pid, it.Text)) blocked.Add(it.Text); else targets.Add((pid, it.Text));
+            if (g.IsProtected) blocked.Add(g.Display);
+            else targets.AddRange(g.Items.Select(i => (i.Pid, g.Display)));
         }
         if (blocked.Count > 0) ShowProcProtected(string.Join(", ", blocked.Distinct()));
         if (targets.Count == 0) return;
-        string names = string.Join("\n", targets.Select(t => $"- {t.name} ({t.pid})"));
+        string names = string.Join("\n", targets.GroupBy(t => t.name).Select(t => t.Count() > 1 ? $"- {t.Key} ({t.Count()})" : $"- {t.Key}"));
         if (FluentDialog.Show($"{Loc.T("confirmKill")}\n\n{names}", Loc.T("warn"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         foreach (var (pid, _) in targets) ProcessMonitor.Kill(pid);
         RefreshProc();
@@ -642,7 +652,7 @@ public partial class MainForm
         _procSearch.PlaceholderText = Loc.T("searchProc");
         LayoutProcTab();
         if (_loaded.Contains(_tpProc)) RefreshPowerName();   // نص الخطة الحالية يتبع اللغة
-        _pName.Text = Loc.T("colName"); _pPid.Text = Loc.T("colPid"); _pCpu.Text = Loc.T("colCpu"); _pMem.Text = Loc.T("colMem");
+        _pName.Text = Loc.T("colName"); _pPub.Text = Loc.T("colPublisher"); _pPid.Text = Loc.T("colProcs"); _pCpu.Text = Loc.T("colCpu"); _pMem.Text = Loc.T("colMem");
 
         _lblSchedInfo.Text = Loc.T("schedInfo"); _btnSchedOn.Text = Loc.T("enableWeekly"); _btnSchedOff.Text = Loc.T("disableWeekly");
         RefreshSched();

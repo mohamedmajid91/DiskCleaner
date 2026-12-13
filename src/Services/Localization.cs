@@ -271,6 +271,19 @@ public static class Loc
 
         // مشبوه
         ["suspicious"]   = ("Suspicious", "مشبوه"),
+        ["notResponding"] = ("Not responding", "لا يستجيب"),
+        ["suspended"]    = ("Suspended", "معلّق"),
+        ["colProcs"]     = ("Processes", "العمليات"),
+        ["svcStRunning"]  = ("Running", "شغّالة"),
+        ["svcStStopped"]  = ("Stopped", "متوقفة"),
+        ["svcStStarting"] = ("Starting", "جاري التشغيل"),
+        ["svcStStopping"] = ("Stopping", "جاري الإيقاف"),
+        ["svcStPaused"]   = ("Paused", "موقوفة مؤقتاً"),
+        ["svcStartAuto"]    = ("Automatic", "تلقائي"),
+        ["svcStartDelayed"] = ("Automatic (delayed)", "تلقائي (متأخر)"),
+        ["svcStartManual"]  = ("Manual", "يدوي"),
+        ["svcStartBoot"]    = ("System", "النظام"),
+        ["svcTrigger"]      = ("on trigger", "عند الحاجة"),
 
         // الحذف بالقوة
         ["tabForce"]       = ("Force delete", "حذف بالقوة"),

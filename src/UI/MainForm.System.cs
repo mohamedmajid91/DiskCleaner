@@ -10,7 +10,7 @@ public partial class MainForm
     private TextBox _svcSearch = null!;
     private ListView _lvSvc = null!;
     private ColumnHeader _svcDisp = null!, _svcName = null!, _svcStatus = null!, _svcStart = null!;
-    private List<ServiceInfo> _svcList = new();
+    private List<ServiceEntry> _svcList = new();
 
     // ---- المهام المجدولة ----
     private Button _btnRefTask = null!, _btnTaskEn = null!, _btnTaskDis = null!, _btnTaskDel = null!;
@@ -27,11 +27,12 @@ public partial class MainForm
         _svcSearch.TextChanged += (_, _) => PopulateSvc(_svcSearch.Text);
 
         _lvSvc = MakeList(4, 74, ListW, 528); StyleList(_lvSvc);
-        _svcDisp = _lvSvc.Columns.Add("Service", 300); _svcName = _lvSvc.Columns.Add("Name", 160);
-        _svcStatus = _lvSvc.Columns.Add("Status", 100); _svcStart = _lvSvc.Columns.Add("Startup", 120);
+        _svcDisp = _lvSvc.Columns.Add("Service", 270); _svcName = _lvSvc.Columns.Add("Name", 140);
+        _svcStatus = _lvSvc.Columns.Add("Status", 110); _svcStart = _lvSvc.Columns.Add("Startup", 180);
         Theme.EnableSorting(_lvSvc);
 
         _btnRefSvc.Click     += (_, _) => RefreshSvc();
+        _lvSvc.ShowItemToolTips = true;   // الوصف والملف عند المرور
         _btnSvcStart.Click   += (_, _) => SvcAction(n => ServiceManager.Start(n), risky: false);
         _btnSvcStop.Click    += (_, _) => SvcAction(n => ServiceManager.Stop(n), risky: true);
         _btnSvcAuto.Click    += (_, _) => SvcAction(n => ServiceManager.SetStartup(n, "auto"), risky: false);
@@ -56,16 +57,40 @@ public partial class MainForm
         foreach (var s in _svcList)
         {
             if (f.Length > 0 && !(s.Display.Contains(f, StringComparison.OrdinalIgnoreCase) || s.Name.Contains(f, StringComparison.OrdinalIgnoreCase))) continue;
-            var it = new ListViewItem(s.Display);
-            it.SubItems.Add(s.Name); it.SubItems.Add(s.Status); it.SubItems.Add(s.StartType);
-            if (s.Status == "Running") it.ForeColor = Theme.TextCol; else it.ForeColor = Theme.Muted;
+            var it = new ListViewItem(s.Display) { Tag = s };
+            it.ToolTipText = string.Join("\n", new[] { s.Description, s.Exe }.Where(x => x.Length > 0));
+            it.SubItems.Add(s.Name);
+            string state = SvcStateText(s.State);
+            // توقفت بخطأ: نعرض السبب بلغة ويندوز (مثل 1067)
+            if (s.Failed) state = $"{state} ({(ServiceManager.ErrorText(s.ExitCode) is { Length: > 0 } e ? e : s.ExitCode.ToString())})";
+            it.AddSorted(state, (int)s.State);
+            it.AddSorted(SvcStartText(s), (int)s.Start * 2 + (s.Delayed ? 1 : 0));
+            it.ForeColor = s.Failed ? Theme.Caution : s.Running ? Theme.TextCol : Theme.Muted;
             _lvSvc.Items.Add(it);
         }
         _lvSvc.EndUpdate();
     }
 
+    private static string SvcStateText(SvcState s) => s switch
+    {
+        SvcState.Running  => Loc.T("svcStRunning"),
+        SvcState.Stopped  => Loc.T("svcStStopped"),
+        SvcState.Starting => Loc.T("svcStStarting"),
+        SvcState.Stopping => Loc.T("svcStStopping"),
+        SvcState.Paused   => Loc.T("svcStPaused"),
+        _ => "-",
+    };
+
+    private static string SvcStartText(ServiceEntry s) => s.Start switch
+    {
+        SvcStart.Automatic => Loc.T(s.Delayed ? "svcStartDelayed" : "svcStartAuto") + (s.Trigger ? $" ({Loc.T("svcTrigger")})" : ""),
+        SvcStart.Manual    => Loc.T("svcStartManual") + (s.Trigger ? $" ({Loc.T("svcTrigger")})" : ""),
+        SvcStart.Disabled  => Loc.T("disabled"),
+        _ => Loc.T("svcStartBoot"),
+    };
+
     /// <param name="risky">إيقاف/يدوي/تعطيل: ممنوع للخدمات الحرجة ويحتاج تأكيد لغيرها.</param>
-    private async void SvcAction(Action<string> act, bool risky)
+    private async void SvcAction(Func<string, string?> act, bool risky)
     {
         if (_lvSvc.SelectedItems.Count == 0) return;
         var item = _lvSvc.SelectedItems[0];
@@ -78,9 +103,15 @@ public partial class MainForm
         }
         // تشغيل/إيقاف خدمة ممكن ياخذ لحد 10 ثواني: بالخلفية حتى الواجهة ما تعلگ
         _lvSvc.Enabled = false; UseWaitCursor = true;
-        try { await Task.Run(() => act(name)); }
+        string? err = null;
+        try { err = await Task.Run(() => act(name)); }
         catch (Exception ex) { ShowErr(ex); }
         finally { _lvSvc.Enabled = true; UseWaitCursor = false; }
+        // قبل كان الفشل يمر بصمت: هسه تطلع رسالة ويندوز نفسها
+        if (err == "critical")
+            FluentDialog.Show(string.Format(Loc.T("svcCritical"), item.Text), Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        else if (!string.IsNullOrEmpty(err))
+            FluentDialog.Show($"{item.Text}\n\n{err}", Loc.T("warn"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
         RefreshSvc();
     }
 

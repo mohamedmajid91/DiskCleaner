@@ -401,31 +401,8 @@ public static partial class Uninstaller
         return e > 0 ? c[..(e + 4)] : "";
     }
 
-    // ============================ قراءة هدف الاختصار ============================
-    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
-    private class ShellLinkCoClass { }
-
-    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
-    private interface IShellLinkW
-    {
-        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cch, IntPtr pfd, uint fFlags);
-    }
-
     /// <summary>هدف ملف .lnk، أو فارغ (اختصارات Windows Installer المعلنة ما إلها هدف ملف).</summary>
-    private static string ShortcutTarget(string lnk)
-    {
-        object? obj = null;
-        try
-        {
-            obj = new ShellLinkCoClass();
-            ((IPersistFile)obj).Load(lnk, 0);
-            var sb = new StringBuilder(1024);
-            ((IShellLinkW)obj).GetPath(sb, sb.Capacity, IntPtr.Zero, 0);
-            return sb.ToString();
-        }
-        catch { return ""; }
-        finally { if (obj != null) Marshal.ReleaseComObject(obj); }
-    }
+    private static string ShortcutTarget(string lnk) => FileFacts.Shortcut(lnk).Target;
 
     // ============================ الحذف النهائي ============================
     /// <summary>
@@ -435,7 +412,7 @@ public static partial class Uninstaller
     /// </summary>
     public static RemoveResult RemoveLeftovers(IReadOnlyList<Leftover> items, IProgress<Leftover>? progress = null)
     {
-        string backup = Path.Combine(App.DataDir, "Backups", "Registry " + DateTime.Now.ToString("yyyy-MM-dd HHmmss", CultureInfo.InvariantCulture));
+        string backup = NewBackupDir();
         int removed = 0, atRestart = 0, failed = 0, closed = 0; long freed = 0;
         var ordered = items.OrderBy(i => i.Kind switch
         {
@@ -531,6 +508,16 @@ public static partial class Uninstaller
         Logger.Log($"Leftover removed: registry {display}");
         return true;
     }
+
+    /// <summary>مجلد نسخة احتياطية جديد للسجل (بتاريخ ووقت الآن).</summary>
+    public static string NewBackupDir() =>
+        Path.Combine(App.DataDir, "Backups", "Registry " + DateTime.Now.ToString("yyyy-MM-dd HHmmss", CultureInfo.InvariantCulture));
+
+    /// <summary>لصفحة بدء التشغيل: يحذف قيمة من مفاتيح Run بعد حفظ نسخة من المفتاح.</summary>
+    public static bool DeleteRunValue(string display, string valueName, string backup) => ExportAndDeleteValue(display, valueName, backup);
+
+    /// <summary>يحفظ مفتاح سجل بملف .reg (للنسخ الاحتياطي قبل أي حذف).</summary>
+    public static bool BackupKey(string display, string file) => ExportReg(display, file);
 
     /// <summary>قيمة تشغيل تلقائي: يحفظ مفتاح Run كله بملف قبل ما يحذف القيمة. مسموح بمفاتيح Run الثلاثة بس.</summary>
     private static bool ExportAndDeleteValue(string display, string valueName, string backup)
