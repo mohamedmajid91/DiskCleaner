@@ -58,7 +58,8 @@ internal static class Fluent
         IcPeople = "\uE716", IcClock = "\uE823", IcHistory = "\uE81C", IcChevronR = "\uE76C", IcChevronL = "\uE76B",
         IcMin = "\uE921", IcMax = "\uE922", IcRestore = "\uE923", IcClose = "\uE8BB", IcBolt = "\uE945",
         IcDrive = "\uEDA2", IcChip = "\uE950", IcRam = "\uE964", IcRefresh = "\uE72C", IcEnd = "\uE711",
-        IcPause = "\uE769", IcPlay = "\uE768", IcSearch = "\uE721", IcFolder = "\uE838";
+        IcPause = "\uE769", IcPlay = "\uE768", IcSearch = "\uE721", IcFolder = "\uE838",
+        IcStop = "\uE71A", IcRestart = "\uE895";
     public const string IcClear = IcEnd;   // X: مسح البحث
 }
 

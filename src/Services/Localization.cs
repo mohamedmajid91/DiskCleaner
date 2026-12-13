@@ -284,6 +284,9 @@ public static class Loc
         ["svcStartManual"]  = ("Manual", "يدوي"),
         ["svcStartBoot"]    = ("System", "النظام"),
         ["svcTrigger"]      = ("on trigger", "عند الحاجة"),
+        ["svcRestart"]      = ("Restart", "إعادة تشغيل"),
+        ["svcStartupLabel"] = ("Startup:", "البدء:"),
+        ["svcSummary"]      = ("{0} services · {1} running · {2} stopped with an error", "{0} خدمة · {1} شغّالة · {2} متوقفة بخطأ"),
 
         // الحذف بالقوة
         ["tabForce"]       = ("Force delete", "حذف بالقوة"),

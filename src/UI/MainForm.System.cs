@@ -6,8 +6,11 @@ namespace DiskCleaner.UI;
 public partial class MainForm
 {
     // ---- الخدمات ----
-    private Button _btnRefSvc = null!, _btnSvcStart = null!, _btnSvcStop = null!, _btnSvcAuto = null!, _btnSvcManual = null!, _btnSvcDisable = null!;
+    private Button _btnRefSvc = null!, _btnSvcStart = null!, _btnSvcStop = null!, _btnSvcRestart = null!, _btnSvcAuto = null!, _btnSvcManual = null!, _btnSvcDisable = null!;
     private TextBox _svcSearch = null!;
+    private CommandBar _svcBar = null!;
+    private SearchBox _svcSearchBox = null!;
+    private Label _lblSvcStartup = null!, _lblSvcSummary = null!;
     private ListView _lvSvc = null!;
     private ColumnHeader _svcDisp = null!, _svcName = null!, _svcStatus = null!, _svcStart = null!;
     private List<ServiceEntry> _svcList = new();
@@ -20,13 +23,29 @@ public partial class MainForm
     // ============================ الخدمات ============================
     private void BuildServicesTab(Panel tp)
     {
-        _btnRefSvc     = MakeMini(4, 6, 90);  _btnSvcStart = MakeMini(100, 6, 90); _btnSvcStop = MakeMini(196, 6, 90);
-        _btnSvcAuto    = MakeMini(4, 38, 110); _btnSvcManual = MakeMini(120, 38, 90); _btnSvcDisable = MakeMini(216, 38, 100);
-        _svcSearch = new TextBox { Location = new(500, 8), Size = new(228, 26), BackColor = Theme.Panel, ForeColor = Theme.TextCol,
-            BorderStyle = BorderStyle.FixedSingle, Anchor = AnchorStyles.Top | AnchorStyles.Right };
-        _svcSearch.TextChanged += (_, _) => PopulateSvc(_svcSearch.Text);
+        // نفس شريط صفحة العمليات: إجراءات الخدمة، ثم نوع البدء، والتحديث بنهاية الشريط
+        _svcBar = new CommandBar();
+        _btnSvcStart   = new CommandButton(Fluent.IcPlay);
+        _btnSvcStop    = new CommandButton(Fluent.IcStop);
+        _btnSvcRestart = new CommandButton(Fluent.IcRestart);
+        _lblSvcStartup = new Label { ForeColor = Theme.Muted, BackColor = Theme.Panel, TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false };
+        _btnSvcAuto    = new CommandButton();
+        _btnSvcManual  = new CommandButton();
+        _btnSvcDisable = new CommandButton();
+        _btnRefSvc     = new CommandButton(Fluent.IcRefresh);
+        _svcBar.AddStart(_btnSvcStart); _svcBar.AddStart(_btnSvcStop); _svcBar.AddStart(_btnSvcRestart);
+        _svcBar.AddSeparator();
+        _svcBar.AddStart(_lblSvcStartup); _svcBar.AddStart(_btnSvcAuto); _svcBar.AddStart(_btnSvcManual); _svcBar.AddStart(_btnSvcDisable);
+        _svcBar.AddEnd(_btnRefSvc);
 
-        _lvSvc = MakeList(4, 74, ListW, 528); StyleList(_lvSvc);
+        // الصف الثاني: بحث بالبداية، وملخص (كم خدمة، كم شغّالة، كم متوقفة بخطأ) بالنهاية
+        _svcSearchBox = new SearchBox();
+        _svcSearch = _svcSearchBox.Box;
+        _svcSearch.TextChanged += (_, _) => PopulateSvc(_svcSearch.Text);
+        _lblSvcSummary = new Label { ForeColor = Theme.Muted, AutoEllipsis = true, UseMnemonic = false };
+
+        _lvSvc = MakeList(4, 102, ListW, 500); StyleList(_lvSvc);
+        _lvSvc.Anchor = AnchorStyles.Top | AnchorStyles.Left;
         _svcDisp = _lvSvc.Columns.Add("Service", 270); _svcName = _lvSvc.Columns.Add("Name", 140);
         _svcStatus = _lvSvc.Columns.Add("Status", 110); _svcStart = _lvSvc.Columns.Add("Startup", 180);
         Theme.EnableSorting(_lvSvc);
@@ -35,18 +54,47 @@ public partial class MainForm
         _lvSvc.ShowItemToolTips = true;   // الوصف والملف عند المرور
         _btnSvcStart.Click   += (_, _) => SvcAction(n => ServiceManager.Start(n), risky: false);
         _btnSvcStop.Click    += (_, _) => SvcAction(n => ServiceManager.Stop(n), risky: true);
+        _btnSvcRestart.Click += (_, _) => SvcAction(n => ServiceManager.Restart(n), risky: true);
         _btnSvcAuto.Click    += (_, _) => SvcAction(n => ServiceManager.SetStartup(n, "auto"), risky: false);
         _btnSvcManual.Click  += (_, _) => SvcAction(n => ServiceManager.SetStartup(n, "demand"), risky: true);
         _btnSvcDisable.Click += (_, _) => SvcAction(n => ServiceManager.SetStartup(n, "disabled"), risky: true);
 
-        tp.Controls.AddRange(new Control[] { _btnRefSvc, _btnSvcStart, _btnSvcStop, _btnSvcAuto, _btnSvcManual, _btnSvcDisable, _svcSearch, _lvSvc });
+        tp.Controls.AddRange(new Control[] { _svcBar, _svcSearchBox, _lblSvcSummary, _lvSvc });
+        tp.Resize += (_, _) => LayoutSvcTab();
+        LayoutSvcTab();
     }
+
+    /// <summary>يرتّب صفحة الخدمات حسب العرض، ومعكوس بالعربي (مثل صفحة العمليات).</summary>
+    private void LayoutSvcTab()
+    {
+        var tp = _tpServices;
+        if (_svcBar == null || tp.ClientSize.Width < 300) return;
+        bool rtl = Loc.IsRtl;
+        int cw = tp.ClientSize.Width, W = cw - 12, H = tp.ClientSize.Height;
+        Rectangle M(int x, int y, int w, int h) => new(rtl ? cw - x - w : x, y, w, h);
+
+        _svcBar.Bounds = M(4, 4, W, 44);
+        _svcBar.Arrange();
+
+        const int y2 = 58, h2 = 32;
+        int searchW = Math.Min(260, W / 2 - 60);
+        _svcSearchBox.Bounds = M(4, y2, searchW, h2);
+        int lx = 4 + searchW + 16;
+        _lblSvcSummary.Bounds = M(lx, y2, Math.Max(40, W - lx + 4), h2);
+        _lblSvcSummary.TextAlign = rtl ? ContentAlignment.MiddleLeft : ContentAlignment.MiddleRight;
+
+        _lvSvc.Bounds = M(4, 102, W, Math.Max(100, H - 102 - 12));
+    }
+
+    private void UpdateSvcSummary() =>
+        _lblSvcSummary.Text = _svcList.Count == 0 ? "" :
+            string.Format(Loc.T("svcSummary"), _svcList.Count, _svcList.Count(s => s.Running), _svcList.Count(s => s.Failed));
 
     private void RefreshSvc()
     {
         _btnRefSvc.Enabled = false;
         Task.Run(() => ServiceManager.List()).ContinueWith(t =>
-            BeginInvoke((MethodInvoker)(() => { _svcList = t.Result; PopulateSvc(_svcSearch.Text); _btnRefSvc.Enabled = true; })));
+            BeginInvoke((MethodInvoker)(() => { _svcList = t.Result; UpdateSvcSummary(); PopulateSvc(_svcSearch.Text); _btnRefSvc.Enabled = true; })));
     }
 
     private void PopulateSvc(string? filter)
@@ -177,8 +225,11 @@ public partial class MainForm
     private void ApplySystemLanguage()
     {
         _btnRefSvc.Text = Loc.T("refresh"); _btnSvcStart.Text = Loc.T("svcStart"); _btnSvcStop.Text = Loc.T("svcStop");
+        _btnSvcRestart.Text = Loc.T("svcRestart"); _lblSvcStartup.Text = Loc.T("svcStartupLabel");
         _btnSvcAuto.Text = Loc.T("svcAuto"); _btnSvcManual.Text = Loc.T("svcManual"); _btnSvcDisable.Text = Loc.T("svcDisable");
         _svcSearch.PlaceholderText = Loc.T("searchSvc");
+        UpdateSvcSummary();
+        LayoutSvcTab();
         _svcDisp.Text = Loc.T("colDisplay"); _svcName.Text = Loc.T("colName"); _svcStatus.Text = Loc.T("colStatus"); _svcStart.Text = Loc.T("colStartType");
 
         _btnRefTask.Text = Loc.T("refresh"); _btnTaskEn.Text = Loc.T("taskEnable"); _btnTaskDis.Text = Loc.T("taskDisable"); _btnTaskDel.Text = Loc.T("taskDelete");
